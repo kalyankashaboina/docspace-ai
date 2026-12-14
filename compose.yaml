@@ -39,18 +39,18 @@ services:
 
 
   # ==========================================
-  # ChromaDB Vector Database
+  # Qdrant Vector Database
   # ==========================================
-  chromadb:
-    image: chromadb/chroma:latest
-    container_name: ai_chatbot_chromadb
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ai_chatbot_qdrant
     restart: unless-stopped
 
     ports:
-      - "8001:8000"
+      - "6333:6333" # Qdrant API and dashboard: http://localhost:6333/dashboard
 
     volumes:
-      - chroma_data:/data
+      - qdrant_data:/qdrant/storage
 
 
   # ==========================================
@@ -101,7 +101,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      chromadb:
+      qdrant:
         condition: service_started
 
     healthcheck:
@@ -149,7 +149,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      chromadb:
+      qdrant:
         condition: service_started
       app:
         condition: service_healthy
@@ -190,5 +190,5 @@ services:
 # ==========================================
 volumes:
   postgres_data:
-  chroma_data:
+  qdrant_data:
   pgadmin_data:

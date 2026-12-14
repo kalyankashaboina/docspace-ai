@@ -21,7 +21,7 @@ User Question
 Generate Query Embedding
       |
       v
-Search Chroma
+Search Qdrant
       |
       v
 Relevant Document Chunks
@@ -51,7 +51,7 @@ Document Chunks
 Embeddings
    |
    v
-Chroma
+Qdrant
 ```
 
 These two flows are independent.
@@ -111,7 +111,7 @@ The API does **not** start the ingestion worker.
         QUEUED state                       |
                                              |
                                              v
-                                   Embedder + Chroma
+                                   Embedder + Qdrant
                                              |
                                              v
                                        Azure OpenAI
@@ -143,7 +143,7 @@ The worker is a separate process:
            Loader           Chunker           Embedder
                                                |
                                                v
-                                             Chroma
+                                             Qdrant
 ```
 
 ---
@@ -183,7 +183,7 @@ app/rag/
 ├── retrieval/
 │   └── retrieval.py
 ├── store/
-│   └── chroma.py
+│   └── qdrant.py
 ├── models/
 │   ├── entities.py
 │   ├── enums.py
@@ -303,21 +303,23 @@ Chunking is performed before embeddings are generated.
 
 ---
 
-## `store/chroma.py`
+## `store/qdrant.py`
 
 Responsible for vector storage and vector search.
 
-The `store/chroma.py` module exposes function-based vector operations:
+The `store/qdrant.py` module exposes function-based vector operations:
 
-* `get_collection()` creates/accesses the cached Chroma collection
-* `add_chunks()` upserts document chunks
+* `get_client()` creates/accesses the cached Qdrant client
+* `upsert_chunks()` stores or updates document chunks
 * `search_chunks()` performs vector similarity search and filtering
 * `delete_document()` removes a document's vectors
 * Deleting a document version (`delete_version`)
 * Removing older versions (`delete_old_versions`)
 
-Chroma is the vector database used by the application.
-Input and response validation failures use `RAGValidationError`; Chroma
+Qdrant is the vector database used by the application. Its endpoint and
+collection are configured with `QDRANT_HOST`, `QDRANT_PORT`, and
+`QDRANT_COLLECTION_NAME`.
+Input and response validation failures use `RAGValidationError`; Qdrant
 connectivity and malformed search results use `RAGConnectionError` and
 `RAGRetrievalError`, respectively.
 
@@ -451,7 +453,7 @@ The complete ingestion flow is:
                      Embeddings
                            |
                            v
-                        Chroma
+                        Qdrant
 ```
 
 ---
@@ -477,7 +479,7 @@ The worker does **not** contain:
 * Loader creation
 * Chunking logic
 * Embedding logic
-* Chroma indexing logic
+* Qdrant indexing logic
 * Document parsing logic
 
 Those responsibilities belong to `IngestionPipeline`.
@@ -523,7 +525,7 @@ It owns the technical ingestion dependencies required to process a document:
 get_loader(source_type)
 chunk_documents()
 embed_documents()
-add_chunks()
+upsert_chunks()
 ```
 
 This keeps component construction and ingestion execution together instead of spreading it across multiple service/container classes.
@@ -567,7 +569,7 @@ IngestionService
   ↓
 IngestionPipeline
   ↓
-Loader / Chunker / Embedder / Chroma
+Loader / Chunker / Embedder / Qdrant
 ```
 
 That adds another layer without providing enough value.
@@ -579,7 +581,7 @@ Worker
   ↓
 IngestionPipeline
   ↓
-Loader / Chunker / Embedder / Chroma
+Loader / Chunker / Embedder / Qdrant
 ```
 
 This makes the ownership clearer.
@@ -743,7 +745,7 @@ The pipeline also validates that the document version did not change unexpectedl
 
 # 16. Handling Document Deletion and Archive
 
-When a document is deleted or archived, its vectors must also be removed from Chroma.
+When a document is deleted or archived, its vectors must also be removed from Qdrant.
 
 The vector store provides:
 
@@ -819,7 +821,7 @@ RAGService
 Embed Query
       |
       v
-Search Chroma
+Search Qdrant
       |
       v
 Retrieved Chunks
@@ -868,7 +870,7 @@ The service:
 
 1. Validates the question.
 2. Creates the query embedding.
-3. Searches Chroma.
+3. Searches Qdrant.
 4. Builds the context.
 5. Builds the LLM prompt.
 6. Calls Azure OpenAI.
@@ -900,11 +902,9 @@ The search is filtered by explicitly selected document ID(s):
 document_id
 ```
 
-`user_id` is required by the retrieval API, but the current Chroma query does
-not include it as a metadata filter. The message flow first loads active
-document IDs belonging to the current user, then passes those IDs to RAG.
-Callers invoking retrieval directly must likewise pass only document IDs the
-user is authorized to query.
+The query filters by both `user_id` and the selected document IDs. The message
+flow first loads active document IDs belonging to the current user, then passes
+those IDs to RAG.
 
 ---
 
@@ -1103,7 +1103,7 @@ Both processes need access to:
 
 ```text
 PostgreSQL
-Chroma
+Qdrant
 Embedding model
 Azure OpenAI configuration
 ```
@@ -1140,7 +1140,7 @@ Worker
  |
  | process document
  v
-Chroma
+Qdrant
 ```
 
 This makes the worker independently scalable.
@@ -1184,7 +1184,7 @@ Keep responsibilities simple.
 | `generation/llm.py` | Cached Azure chat and vision model clients   |
 | `embedder.py`       | Generate document/query embeddings           |
 | `chunk_documents`   | Split documents into batches of chunks       |
-| `store/chroma.py`   | Store/search/delete vectors                  |
+| `store/qdrant.py`   | Store/search/delete vectors                  |
 | `get_loader()`      | Select the correct document loader           |
 | Loaders             | Read individual source formats               |
 | `IngestionPipeline` | Complete document ingestion flow             |
@@ -1364,7 +1364,7 @@ For example:
 
 ```text
 Embedder → embeddings
-store/chroma.py → vector operations
+store/qdrant.py → vector operations
 chunk_documents() → chunking
 ```
 
@@ -1379,13 +1379,13 @@ Use direct objects instead of introducing factories or containers without a real
 Ingestion:
 
 ```text
-Document → Chunks → Embeddings → Chroma
+Document → Chunks → Embeddings → Qdrant
 ```
 
 Question answering:
 
 ```text
-Question → Embedding → Chroma → LLM
+Question → Embedding → Qdrant → LLM
 ```
 
 ### Do not put worker logic into FastAPI
@@ -1448,7 +1448,7 @@ Be aware that changing embedding dimensions or model behavior generally requires
 Vector operations are isolated in:
 
 ```text
-app/rag/store/chroma.py
+app/rag/store/qdrant.py
 ```
 
 The ingestion pipeline and RAG service interact with the vector store through its existing methods.
@@ -1493,26 +1493,26 @@ The default batch size is 32 chunks. It can be changed when constructing
 
 ---
 
-# 42. Chroma Networking
+# 42. Qdrant Networking
 
-The application connects to Chroma through:
+The application connects to Qdrant through:
 
 ```text
 HTTP
 ```
 
-The Chroma host and port come from application configuration.
+The Qdrant host and port come from application configuration.
 
-The API and worker must be able to reach the Chroma server when they perform vector operations.
+The API and worker must be able to reach the Qdrant server when they perform vector operations.
 
 Typical Compose configuration:
 
 ```text
-From the host:      localhost:8001
-Inside Compose:     chromadb:8000
+From the host:      localhost:6333
+Inside Compose:     qdrant:6333
 ```
 
-The Chroma inspector notebook connects from the host to `localhost:8001`.
+The Qdrant dashboard is available from the host at `http://localhost:6333/dashboard`.
 
 ---
 
@@ -1574,7 +1574,7 @@ QUEUED
 Check:
 
 1. The document ingestion job completed.
-2. Chroma is reachable.
+2. Qdrant is reachable.
 3. The correct collection is being used.
 4. The request supplies the intended document ID(s).
 5. The document metadata contains the expected `document_id`.
@@ -1635,7 +1635,7 @@ These rules summarize the intended architecture.
 
 ### Rule 8
 
-**Chroma is the vector store for both ingestion and retrieval.**
+**Qdrant is the vector store for both ingestion and retrieval.**
 
 ### Rule 9
 
@@ -1673,7 +1673,7 @@ The final architecture can be summarized as two simple pipelines.
       Loader   Chunker   Embedder
                            |
                            v
-                         Chroma
+                         Qdrant
 ```
 
 ## Question Answering
@@ -1689,7 +1689,7 @@ The final architecture can be summarized as two simple pipelines.
                    |
           ┌────────┼────────┐
           v        v        v
-       Embedder  Chroma  Azure chat model
+       Embedder  Qdrant  Azure chat model
                            |
                            v
                          SSE

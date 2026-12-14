@@ -39,9 +39,10 @@ class Settings(BaseSettings):
     azure_openai_api_version: str
 
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    chroma_host: str
-    chroma_port: int
-    chroma_collection_name: str = "documents"
+    qdrant_host: str = "qdrant"
+    qdrant_port: int = 6333
+    qdrant_api_key: str | None = None
+    qdrant_collection_name: str = "documents"
 
     model_config = SettingsConfigDict(
         env_file=".env",

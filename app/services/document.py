@@ -18,7 +18,7 @@ from app.models.ingestion_job import IngestionJobType
 from app.models.user import User
 from app.rag.exceptions import RAGUnsupportedSourceError
 from app.rag.ingestion.loaders.detector import detect_source_type
-from app.rag.store.chroma import delete_document
+from app.rag.store.qdrant import delete_document
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 from app.storage.document_files import (
@@ -262,7 +262,7 @@ class DocumentService:
         except Exception:
             await db.rollback()
 
-            # A DB rollback cannot restore vectors already deleted from ChromaDB.
+            # A DB rollback cannot restore vectors already deleted from Qdrant.
             logger.exception(
                 "Database deletion failed after vector deletion for document %s",
                 document_id,

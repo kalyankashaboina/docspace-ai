@@ -4,14 +4,14 @@ A full-stack AI chatbot application with:
 
 * FastAPI backend
 * PostgreSQL database
-* ChromaDB vector database
+* Qdrant vector database
 * Background document ingestion worker
 * RAG-based question answering
 * Azure OpenAI
 * Vanilla JavaScript frontend
 * Docker Compose development environment
 * pgAdmin for PostgreSQL administration
-* Jupyter notebook for ChromaDB inspection
+* Qdrant dashboard for vector inspection
 
 This README is the **project-level developer onboarding and runbook**.
 
@@ -42,8 +42,8 @@ The application is composed of several independent services.
                     ┌────────────┘       └─────────────┐
                     ▼                                  ▼
           ┌──────────────────┐               ┌──────────────────┐
-          │   PostgreSQL     │               │     ChromaDB     │
-          │    Port 5432     │               │    Port 8001     │
+          │   PostgreSQL     │               │      Qdrant      │
+          │    Port 5432     │               │    Port 6333     │
           └────────┬─────────┘               └──────────────────┘
                    ▲
                    │
@@ -76,7 +76,7 @@ Both processes are managed independently by Docker Compose.
 | FastAPI          | Backend REST/SSE API            |       8000 |
 | Frontend         | Web application                 |       3000 |
 | PostgreSQL       | Application database            |       5432 |
-| ChromaDB         | Vector database                 |       8001 |
+| Qdrant            | Vector database                 |       6333 |
 | pgAdmin          | PostgreSQL development/debug UI |       5050 |
 | Ingestion Worker | Background document processing  |          — |
 
@@ -93,7 +93,7 @@ AI_training_L1_Batch_01/
 │   ├── models/, repositories/, routers/, schemas/, services/
 │   ├── rag/       loaders, ingestion, retrieval, and RAG guide
 │   ├── workers/   ingestion worker
-│   └── notebooks/chromainspector.ipynb
+│   └── notebooks/  local inspection notebooks
 ├── alembic/       database migrations
 ├── frontend/      browser UI
 ├── uploads/       local uploaded files (git-ignored)
@@ -120,7 +120,7 @@ Before starting development, install:
 * Docker Compose
 * A code editor such as VS Code
 
-You do not need to install PostgreSQL or ChromaDB locally when using the provided Docker Compose setup.
+You do not need to install PostgreSQL or Qdrant locally when using the provided Docker Compose setup.
 
 The required infrastructure runs inside Docker containers.
 
@@ -179,8 +179,9 @@ AZURE_OPENAI_DEPLOYMENT=<your-deployment>
 # Optional; defaults to AZURE_OPENAI_DEPLOYMENT and must support vision
 AZURE_OPENAI_VISION_DEPLOYMENT=<your-vision-deployment>
 
-CHROMA_HOST=chromadb
-CHROMA_PORT=8000
+QDRANT_HOST=qdrant
+QDRANT_PORT=6333
+QDRANT_COLLECTION_NAME=documents
 ```
 
 The application appends `DATABASE_NAME` to `DATABASE_URL`. See `.env.example`
@@ -204,8 +205,8 @@ For example:
 PostgreSQL
 db:5432
 
-ChromaDB
-chromadb:8000
+Qdrant
+qdrant:6333
 ```
 
 Therefore, application containers should not use:
@@ -231,22 +232,14 @@ DATABASE_URL=postgresql+asyncpg://<user>:<password>@localhost:5432
 Similarly:
 
 ```env
-CHROMA_HOST=chromadb
-CHROMA_PORT=8000
+QDRANT_HOST=qdrant
+QDRANT_PORT=6333
 ```
 
-Inside the Docker network.
-
-From your host machine, ChromaDB is exposed as:
+Inside the Docker network. From your host machine, Qdrant is exposed as:
 
 ```text
-localhost:8001
-```
-
-because Compose maps:
-
-```text
-8001:8000
+localhost:6333
 ```
 
 ---
@@ -273,7 +266,7 @@ The Compose stack includes:
 
 ```text
 db
-chromadb
+qdrant
 pgadmin
 app
 worker
@@ -547,7 +540,7 @@ to it over HTTP.
 
 The worker tracks stage changes in memory while a batch is running. It updates
 the database when it claims a job, after each batch has successfully completed
-embedding and Chroma indexing, and when the job finishes or fails. A successful
+embedding and Qdrant indexing, and when the job finishes or fails. A successful
 batch checkpoint stores the last completed batch, progress counters, stage,
 and `updated_at`. Failure records the failing stage and error details while
 preserving the last successful checkpoint. Intermediate stage changes do not
@@ -583,10 +576,10 @@ PostgreSQL logs:
 docker compose logs -f db
 ```
 
-ChromaDB logs:
+Qdrant logs:
 
 ```bash
-docker compose logs -f chromadb
+docker compose logs -f qdrant
 ```
 
 ---
@@ -641,14 +634,14 @@ This removes:
 
 ```text
 postgres_data
-chroma_data
+qdrant_data
 pgadmin_data
 ```
 
 This means you will lose local:
 
 * PostgreSQL data
-* ChromaDB data
+* Qdrant data
 * pgAdmin configuration
 
 Use this command carefully.
@@ -730,51 +723,36 @@ for the PostgreSQL host from inside the pgAdmin container.
 
 ---
 
-# 25. ChromaDB
+# 25. Qdrant
 
-ChromaDB is used as the application's vector database.
+Qdrant is used as the application's vector database.
 
 Inside Docker:
 
 ```text
-chromadb:8000
+qdrant:6333
 ```
 
 From the host:
 
 ```text
-http://localhost:8001
+http://localhost:6333
 ```
 
-ChromaDB data is persisted in the Docker volume:
+Qdrant data is persisted in the Docker volume:
 
 ```text
-chroma_data
+qdrant_data
 ```
 
 ---
 
-# 26. Inspecting ChromaDB
+# 26. Inspecting Qdrant
 
-The current Compose file does not start a ChromaDB web UI. For local
-development and debugging, use the notebook:
+Open the Qdrant dashboard at `http://localhost:6333/dashboard`.
 
-```text
-app/notebooks/chromainspector.ipynb
-```
-
-It connects from the host to:
-```text
-http://localhost:8001
-```
-
-The backend and worker connect from inside Compose to:
-
-```text
-http://chromadb:8000
-```
-
-The notebook is a debugging aid, not part of the application UI.
+The dashboard is served by the Qdrant container; no separate UI container is
+needed. Existing Chroma vector data is not automatically migrated to Qdrant.
 
 ---
 
@@ -803,7 +781,7 @@ for new uploads. This directory is anchored to the project root in
 working directory. On startup, the worker moves older database-stored uploads
 to this directory and clears their legacy database file data.
 
-### ChromaDB
+### Qdrant
 
 Stores vector-search data such as:
 
@@ -815,7 +793,7 @@ chunk metadata
 
 The two systems serve different purposes.
 
-Do not treat ChromaDB as a replacement for PostgreSQL.
+Do not treat Qdrant as a replacement for PostgreSQL.
 
 ---
 
@@ -846,7 +824,7 @@ Ingestion Pipeline
    ├── Load
    ├── Chunk
    ├── Embed
-   └── Store in ChromaDB
+   └── Store in Qdrant
 
 
 User Question
@@ -858,7 +836,7 @@ FastAPI
 RAG Service
    │
    ├── Embed Query
-   ├── Retrieve from ChromaDB
+   ├── Retrieve from Qdrant
    └── Generate Answer
            │
            ▼
@@ -1163,8 +1141,8 @@ http://localhost:3000
 http://localhost:5050
 ```
 
-For vector inspection, open `app/notebooks/chromainspector.ipynb` and connect
-to `localhost:8001`.
+For vector inspection, open the Qdrant dashboard at
+`http://localhost:6333/dashboard`.
 
 ## Step 5 — Develop
 
@@ -1319,7 +1297,7 @@ Also verify that:
 
 ```text
 db
-chromadb
+qdrant
 ```
 
 are healthy/available.
@@ -1357,24 +1335,24 @@ DATABASE_NAME
 
 ---
 
-## ChromaDB connection error
+## Qdrant connection error
 
 Inside Docker, the application should connect to:
 
 ```text
-chromadb:8000
+qdrant:6333
 ```
 
-From the host, ChromaDB is exposed at:
+From the host, Qdrant is exposed at:
 
 ```text
-localhost:8001
+localhost:6333
 ```
 
 Check:
 
 ```bash
-docker compose logs -f chromadb
+docker compose logs -f qdrant
 ```
 
 ---
@@ -1393,7 +1371,7 @@ Also verify that the worker can connect to:
 
 ```text
 db
-chromadb
+qdrant
 ```
 
 and that the required environment variables are available to the worker.
@@ -1441,7 +1419,8 @@ docker compose down -v
 docker compose up --build
 ```
 
-Be aware that this deletes local PostgreSQL and ChromaDB data.
+Be aware that this deletes local PostgreSQL and Qdrant data. Existing Chroma
+vector data is not migrated.
 
 ---
 
@@ -1463,7 +1442,7 @@ This recreates:
 
 ```text
 PostgreSQL
-ChromaDB
+Qdrant
 pgAdmin
 FastAPI
 Worker
@@ -1487,12 +1466,12 @@ After startup, the main development URLs are:
 | Swagger     | http://localhost:8000/docs   |
 | ReDoc       | http://localhost:8000/redoc  |
 | Health      | http://localhost:8000/health |
-| ChromaDB    | http://localhost:8001        |
+| Qdrant      | http://localhost:6333        |
 | pgAdmin     | http://localhost:5050        |
 | PostgreSQL  | localhost:5432               |
 
-For Chroma inspection, open `app/notebooks/chromainspector.ipynb`; there is no
-Chroma web UI service in the current `compose.yaml`.
+For vector inspection, open the Qdrant dashboard at
+`http://localhost:6333/dashboard`.
 
 ---
 
@@ -1506,7 +1485,7 @@ docker compose
 ├── db
 │   └── PostgreSQL
 │
-├── chromadb
+├── qdrant
 │   └── Vector database
 │
 ├── pgadmin
@@ -1581,7 +1560,7 @@ It covers:
 * loaders
 * chunking
 * embeddings
-* ChromaDB
+* Qdrant
 * retrieval
 * prompting
 * source information
@@ -1612,7 +1591,7 @@ The API should not run long-running ingestion work.
 
 Application entities and ingestion jobs belong in PostgreSQL.
 
-### 4. Use ChromaDB for vector search
+### 4. Use Qdrant for vector search
 
 Embeddings and searchable chunks belong in the vector store.
 
@@ -1692,8 +1671,8 @@ http://localhost:8000/docs
 pgAdmin:
 http://localhost:5050
 
-Chroma inspector:
-app/notebooks/chromainspector.ipynb
+Qdrant dashboard:
+http://localhost:6333/dashboard
 ```
 
 ### 7. Check worker
@@ -1770,7 +1749,7 @@ The project can be understood with this simple model:
           PostgreSQL     RAG Service
                ▲             │
                │             ▼
-               │          ChromaDB
+               │          Qdrant
                │             │
                │             ▼
                │        Azure OpenAI
@@ -1800,7 +1779,7 @@ Worker
   ↓
 Ingestion Pipeline
   ↓
-ChromaDB
+Qdrant
 ```
 
 Question answering:
@@ -1812,7 +1791,7 @@ API
   ↓
 RAG Service
   ↓
-ChromaDB
+Qdrant
   ↓
 Azure OpenAI
   ↓
@@ -1827,7 +1806,7 @@ This separation keeps the system understandable:
 FastAPI  → HTTP/API
 Worker   → background ingestion
 Postgres → application state
-Chroma   → vector search
+Qdrant   → vector search
 RAG      → retrieval + generation
 Frontend → user interface
 ```
@@ -1864,11 +1843,8 @@ After getting the project running:
    http://localhost:5050
    ```
 
-6. Inspect vector data using the Chroma inspector notebook:
-
-   ```text
-   app/notebooks/chromainspector.ipynb
-   ```
+6. Inspect vector data using the Qdrant dashboard at
+   `http://localhost:6333/dashboard`.
 
 7. Ask a question through the application.
 
@@ -1896,7 +1872,7 @@ FastAPI
    │
    └──────────────► RAG
                        │
-                       ├── ChromaDB
+                       ├── Qdrant
                        │
                        └── Azure OpenAI
 
@@ -1912,7 +1888,7 @@ Separate Worker
 Ingestion Pipeline
    │
    ▼
-ChromaDB
+Qdrant
 ```
 
 The complete local environment is managed by:

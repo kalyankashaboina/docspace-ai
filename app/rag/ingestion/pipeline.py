@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import asyncio
@@ -17,7 +16,7 @@ from app.rag.ingestion.loaders.detector import detect_source_type
 from app.rag.ingestion.loaders.registry import get_loader
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
-from app.rag.store.chroma import add_chunks
+from app.rag.store.qdrant import upsert_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -198,10 +197,7 @@ class IngestionPipeline:
         if not records:
             return 0
 
-        texts = [
-            record.content
-            for record in records
-        ]
+        texts = [record.content for record in records]
 
         if stage_callback:
             await stage_callback(
@@ -217,7 +213,7 @@ class IngestionPipeline:
                 batch_number,
             )
 
-        await add_chunks(
+        await upsert_chunks(
             records,
             embeddings,
         )
@@ -263,21 +259,14 @@ def create_chunks(
 
         document_id = metadata.get("document_id")
 
-        if (
-            not isinstance(document_id, (str, UUID))
-            or not str(document_id).strip()
-        ):
+        if not isinstance(document_id, (str, UUID)) or not str(document_id).strip():
             raise RAGValidationError()
 
         document_id = str(document_id).strip()
 
         version = metadata.get("document_version")
 
-        if (
-            isinstance(version, bool)
-            or not isinstance(version, int)
-            or version < 1
-        ):
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
             raise RAGValidationError()
 
         chunk_index = metadata.get("chunk_index")
@@ -295,9 +284,7 @@ def create_chunks(
         if not document.page_content.strip():
             raise RAGValidationError()
 
-        chunk_id = (
-            f"{document_id}:v{version}:chunk-{chunk_index}"
-        )
+        chunk_id = f"{document_id}:v{version}:chunk-{chunk_index}"
 
         # Enforce trusted ownership on every individual chunk.
         metadata["user_id"] = user_id

@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from uuid import UUID
@@ -6,7 +5,7 @@ from uuid import UUID
 from app.rag.embedding.embedder import embed_query
 from app.rag.exceptions import RAGValidationError
 from app.rag.models.entities import RetrievedChunk
-from app.rag.store.chroma import search_chunks
+from app.rag.store.qdrant import search_chunks
 
 
 async def retrieve_chunks(
@@ -33,7 +32,6 @@ async def retrieve_chunks(
 
     query_embedding = await embed_query(question)
 
-  
     filters: dict[str, object] = {
         "user_id": user_id,
         "document_id": {
@@ -46,7 +44,6 @@ async def retrieve_chunks(
         top_k=top_k,
         filters=filters,
     )
-
 
     # Never allow another user's chunks into the LLM context.
     for retrieved in chunks:

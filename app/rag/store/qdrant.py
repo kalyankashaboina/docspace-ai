@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +17,6 @@ from app.rag.exceptions import (
     RAGValidationError,
 )
 from app.rag.models.entities import DocumentChunk, RetrievedChunk
-
 
 CONTENT_FIELD = "content"
 METADATA_FIELD = "metadata"
@@ -135,10 +133,7 @@ async def add_chunks(
     try:
         await ensure_collection(len(embeddings[0]))
 
-        point_ids = [
-            generate_point_id(chunk.id)
-            for chunk in chunks
-        ]
+        point_ids = [generate_point_id(chunk.id) for chunk in chunks]
 
         existing = await get_points(point_ids)
 
@@ -165,10 +160,7 @@ async def update_chunks(
         return
 
     try:
-        point_ids = [
-            generate_point_id(chunk.id)
-            for chunk in chunks
-        ]
+        point_ids = [generate_point_id(chunk.id) for chunk in chunks]
 
         existing = await get_points(point_ids)
 
@@ -249,9 +241,7 @@ async def get_chunk(
 
     validate_chunk_id(chunk_id)
 
-    points = await get_points(
-        [generate_point_id(chunk_id)]
-    )
+    points = await get_points([generate_point_id(chunk_id)])
 
     if not points:
         return None
@@ -270,21 +260,14 @@ async def get_chunks(
     for chunk_id in chunk_ids:
         validate_chunk_id(chunk_id)
 
-    points = await get_points(
-        [generate_point_id(chunk_id) for chunk_id in chunk_ids]
-    )
+    points = await get_points([generate_point_id(chunk_id) for chunk_id in chunk_ids])
 
-    points_by_id = {
-        point.id: point
-        for point in points
-    }
+    points_by_id = {point.id: point for point in points}
 
     retrieved = []
 
     for chunk_id in chunk_ids:
-        point = points_by_id.get(
-            generate_point_id(chunk_id)
-        )
+        point = points_by_id.get(generate_point_id(chunk_id))
 
         if point is not None:
             retrieved.append(
@@ -317,6 +300,23 @@ async def get_points(
         raise RAGStorageError() from error
 
 
+async def delete_points(point_ids: list[str]) -> None:
+    """Delete Qdrant points by their IDs."""
+
+    if not point_ids or not await collection_exists():
+        return
+
+    try:
+        await asyncio.to_thread(
+            get_client().delete,
+            collection_name=get_collection_name(),
+            points_selector=models.PointIdsList(points=point_ids),
+            wait=True,
+        )
+    except Exception as error:
+        raise RAGStorageError() from error
+
+
 # ---------------------------------------------------------------------
 # Update metadata
 # ---------------------------------------------------------------------
@@ -337,9 +337,7 @@ async def update_chunk_metadata(
             payload={
                 METADATA_FIELD: clean_metadata(metadata),
             },
-            points=[
-                generate_point_id(chunk_id)
-            ],
+            points=[generate_point_id(chunk_id)],
             wait=True,
         )
 
@@ -363,11 +361,7 @@ async def search_chunks(
     validate_top_k(top_k)
 
     try:
-        query_filter = (
-            build_search_filter(filters)
-            if filters
-            else None
-        )
+        query_filter = build_search_filter(filters) if filters else None
 
         results = await asyncio.to_thread(
             get_client().query_points,
@@ -397,9 +391,7 @@ async def delete_chunk(chunk_id: str) -> None:
 
     validate_chunk_id(chunk_id)
 
-    await delete_points(
-        [generate_point_id(chunk_id)]
-    )
+    await delete_points([generate_point_id(chunk_id)])
 
 
 async def delete_chunks(chunk_ids: list[str]) -> None:
@@ -411,9 +403,7 @@ async def delete_chunks(chunk_ids: list[str]) -> None:
     for chunk_id in chunk_ids:
         validate_chunk_id(chunk_id)
 
-    await delete_points(
-        [generate_point_id(chunk_id) for chunk_id in chunk_ids]
-    )
+    await delete_points([generate_point_id(chunk_id) for chunk_id in chunk_ids])
 
 
 async def delete_document(document_id: str) -> None:
@@ -421,9 +411,7 @@ async def delete_document(document_id: str) -> None:
 
     validate_document_id(document_id)
 
-    await delete_by_filter(
-        {"document_id": document_id}
-    )
+    await delete_by_filter({"document_id": document_id})
 
 
 async def delete_version(
@@ -473,6 +461,9 @@ async def delete_by_filter(
 ) -> None:
     """Delete points matching metadata filters."""
 
+    if not await collection_exists():
+        return
+
     query_filter = build_search_filter(filters)
 
     try:
@@ -493,6 +484,9 @@ async def delete_collection() -> None:
     """Delete the entire configured collection."""
 
     try:
+        if not await collection_exists():
+            return
+
         await asyncio.to_thread(
             get_client().delete_collection,
             collection_name=get_collection_name(),
@@ -636,10 +630,7 @@ def build_search_filter(
     if not isinstance(filters, dict) or not filters:
         raise RAGValidationError()
 
-    conditions = [
-        build_filter_condition(key, value)
-        for key, value in filters.items()
-    ]
+    conditions = [build_filter_condition(key, value) for key, value in filters.items()]
 
     return models.Filter(must=conditions)
 
@@ -662,9 +653,7 @@ def build_filter_condition(
 
             nested_key, nested_value = next(iter(item.items()))
 
-            conditions.append(
-                build_filter_condition(nested_key, nested_value)
-            )
+            conditions.append(build_filter_condition(nested_key, nested_value))
 
         if key == "$and":
             return models.Filter(must=conditions)
@@ -681,6 +670,23 @@ def build_filter_condition(
             raise RAGValidationError()
 
         operator, operand = next(iter(value.items()))
+
+        if operator == "$in":
+            if not isinstance(operand, list) or not operand:
+                raise RAGValidationError()
+
+            if any(
+                isinstance(item, float)
+                and not math.isfinite(item)
+                or not isinstance(item, (str, int, float, bool))
+                for item in operand
+            ):
+                raise RAGValidationError()
+
+            return models.FieldCondition(
+                key=payload_key,
+                match=models.MatchAny(any=operand),
+            )
 
         if (
             isinstance(operand, bool)
@@ -706,7 +712,8 @@ def build_filter_condition(
 
     if (
         not isinstance(value, (str, int, float, bool))
-        or isinstance(value, float) and not math.isfinite(value)
+        or isinstance(value, float)
+        and not math.isfinite(value)
     ):
         raise RAGValidationError()
 
@@ -724,9 +731,7 @@ def build_filter_condition(
 def generate_point_id(chunk_id: str) -> str:
     """Generate a stable Qdrant UUID from a chunk ID."""
 
-    return str(
-        uuid5(NAMESPACE_URL, f"rag-chunk:{chunk_id}")
-    )
+    return str(uuid5(NAMESPACE_URL, f"rag-chunk:{chunk_id}"))
 
 
 def convert_point(
