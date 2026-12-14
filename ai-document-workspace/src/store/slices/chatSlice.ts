@@ -3,8 +3,6 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import type { Conversation } from '../../types/conversation.types';
 import type { ChatMessage, MessageAttachment } from '../../types/message.types';
 
-import { mockConversations, mockMessages } from '../../mocks';
-
 interface ChatState {
   conversations: Conversation[];
   messagesByConversation: Record<string, ChatMessage[]>;
@@ -25,21 +23,9 @@ interface DeleteMessagePayload {
   messageId: string;
 }
 
-const initialMessagesByConversation = mockMessages.reduce<
-  Record<string, ChatMessage[]>
->((accumulator, message) => {
-  if (!accumulator[message.conversationId]) {
-    accumulator[message.conversationId] = [];
-  }
-
-  accumulator[message.conversationId].push(message);
-
-  return accumulator;
-}, {});
-
 const initialState: ChatState = {
-  conversations: mockConversations,
-  messagesByConversation: initialMessagesByConversation,
+  conversations: [],
+  messagesByConversation: {},
   activeConversationId: null,
   isNewConversation: true,
   isConversationSearchOpen: false,

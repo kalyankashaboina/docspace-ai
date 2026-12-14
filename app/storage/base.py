@@ -5,7 +5,6 @@ from pathlib import Path
 
 class StorageName(StrEnum):
     UPLOADS = "uploads"
-    ARTIFACTS = "artifacts"
 
 
 class Storage(ABC):

@@ -1,9 +1,10 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.config.constants import ARTIFACTS_DIR, UPLOADS_DIR, VectorStoreBackend
+from app.config.constants import UPLOADS_DIR, VectorStoreBackend
 
 
 class Settings(BaseSettings):
@@ -35,6 +36,7 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     frontend_url: str = "http://localhost:3000"
+    cors_allowed_origins: str = ""
     azure_openai_endpoint: str | None = None
     azure_openai_api_key: str | None = None
     azure_openai_deployment: str | None = None
@@ -44,7 +46,9 @@ class Settings(BaseSettings):
     byok_encryption_key: str | None = None
 
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
-    vector_store_backend: VectorStoreBackend = VectorStoreBackend.qdrant
+    fastembed_cache_path: str | None = None
+    vector_store_backend: VectorStoreBackend = VectorStoreBackend.chroma
+    qdrant_url: str | None = None
     qdrant_host: str = "qdrant"
     qdrant_port: int = 6333
     qdrant_api_key: str | None = None
@@ -53,7 +57,9 @@ class Settings(BaseSettings):
     chroma_port: int = 8000
     chroma_collection_name: str = "documents"
     uploads_dir: Path = UPLOADS_DIR
-    artifacts_dir: Path = ARTIFACTS_DIR
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: str = ""
+    cloudinary_api_secret: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

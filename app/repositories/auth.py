@@ -53,3 +53,15 @@ class AuthRepo:
         await db.refresh(user)
 
         return user
+
+    async def link_google_user(
+        self,
+        db: AsyncSession,
+        *,
+        user: User,
+        google_id: str,
+    ) -> User:
+        user.google_id = google_id
+        await db.commit()
+        await db.refresh(user)
+        return user

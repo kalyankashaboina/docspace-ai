@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import math
 from functools import lru_cache
 from typing import Any
@@ -32,6 +33,12 @@ def get_client() -> AsyncQdrantClient:
     """Return the cached Qdrant client."""
 
     try:
+        if settings.qdrant_url:
+            return AsyncQdrantClient(
+                url=settings.qdrant_url,
+                api_key=settings.qdrant_api_key or None,
+            )
+
         return AsyncQdrantClient(
             host=settings.qdrant_host,
             port=settings.qdrant_port,
@@ -54,6 +61,42 @@ async def collection_exists() -> bool:
         return await get_client().collection_exists(
             collection_name=get_collection_name(),
         )
+    except Exception as error:
+        raise RAGConnectionError() from error
+
+
+async def health_check() -> None:
+    """Verify Qdrant is reachable without creating or changing a collection."""
+
+    try:
+        await asyncio.wait_for(get_client().get_collections(), timeout=3)
+    except RAGError:
+        raise
+    except Exception as error:
+        raise RAGConnectionError() from error
+
+
+async def initialize() -> None:
+    """Ensure indexes required by user-scoped retrieval exist."""
+
+    try:
+        client = get_client()
+        collection_name = get_collection_name()
+        if not await client.collection_exists(collection_name=collection_name):
+            return
+
+        for field_name in ("user_id", "document_id", "document_version"):
+            await client.create_payload_index(
+                collection_name=collection_name,
+                field_name=f"{METADATA_FIELD}.{field_name}",
+                field_schema=(
+                    models.PayloadSchemaType.INTEGER
+                    if field_name == "document_version"
+                    else models.PayloadSchemaType.KEYWORD
+                ),
+            )
+    except RAGError:
+        raise
     except Exception as error:
         raise RAGConnectionError() from error
 
@@ -94,6 +137,7 @@ async def ensure_collection(vector_size: int) -> None:
                 distance=models.Distance.COSINE,
             ),
         )
+        await initialize()
 
     except RAGError:
         raise

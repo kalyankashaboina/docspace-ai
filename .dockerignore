@@ -38,11 +38,8 @@ logs/
 # Runtime data
 uploads/
 
-# Notebooks
-app/notebooks/
-
-# Frontend (exclude only if frontend is built separately)
-frontend/
+# Frontend is built with its own image.
+ai-document-workspace/
 
 # Build artifacts
 build/

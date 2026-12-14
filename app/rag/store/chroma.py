@@ -5,6 +5,7 @@ import math
 from functools import lru_cache
 from typing import Any
 
+import httpx
 from langchain_chroma import Chroma
 
 from app.config.settings import settings
@@ -16,6 +17,19 @@ from app.rag.exceptions import (
     RAGValidationError,
 )
 from app.rag.models.entities import DocumentChunk, RetrievedChunk
+
+
+async def health_check() -> None:
+    """Verify Chroma is reachable without creating or changing a collection."""
+
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.get(
+                f"http://{settings.chroma_host}:{settings.chroma_port}/api/v2/heartbeat"
+            )
+            response.raise_for_status()
+    except (httpx.HTTPError, ValueError) as error:
+        raise RAGConnectionError() from error
 
 
 @lru_cache(maxsize=1)

@@ -27,11 +27,9 @@ import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
-import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
-import ViewQuiltOutlinedIcon from '@mui/icons-material/ViewQuiltOutlined';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
@@ -49,8 +47,6 @@ import './Sidebar.scss';
 
 const navigationItems = [
   { label: 'Documents', path: ROUTES.DOCUMENTS, icon: DescriptionOutlinedIcon },
-  { label: 'Templates', path: ROUTES.TEMPLATES, icon: ViewQuiltOutlinedIcon },
-  { label: 'Artifacts', path: ROUTES.ARTIFACTS, icon: FolderOpenOutlinedIcon },
 ];
 
 type DialogMode = 'rename' | 'delete' | null;

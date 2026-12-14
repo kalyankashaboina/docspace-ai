@@ -115,13 +115,19 @@ async def google_callback(
         subject = user_info_dict.get("sub")
         email = user_info_dict.get("email")
         name = user_info_dict.get("name")
+        email_verified = user_info_dict.get("email_verified")
 
-        if not isinstance(subject, str) or not isinstance(email, str):
+        if (
+            not isinstance(subject, str)
+            or not isinstance(email, str)
+            or email_verified is not True
+        ):
             raise GoogleUserInfoError()
 
         user_info: GoogleUserInfo = {
             "sub": subject,
             "email": email,
+            "email_verified": email_verified,
         }
         if isinstance(name, str):
             user_info["name"] = name

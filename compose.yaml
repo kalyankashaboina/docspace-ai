@@ -1,14 +1,12 @@
 
-name: ai-chatbot
+name: rag-standalone
 
-# ==========================================
 # Shared Backend Configuration
-# ==========================================
 x-backend: &backend
   build:
     context: .
     dockerfile: Dockerfile
-  image: ai-chatbot-backend:dev
+  image: rag-standalone-backend:dev
 
 
 services:
@@ -21,12 +19,12 @@ services:
     restart: unless-stopped
 
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${DATABASE_NAME}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-only}
+      POSTGRES_DB: ${DATABASE_NAME:-test}
 
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -34,71 +32,61 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - pg_isready -U ${POSTGRES_USER} -d ${DATABASE_NAME}
+        - pg_isready -U ${POSTGRES_USER:-postgres} -d ${DATABASE_NAME:-test}
       interval: 5s
       timeout: 5s
       retries: 10
 
 
-  # ==========================================
-  # Qdrant
-  # ==========================================
+  # Qdrant is available as an alternate VECTOR_STORE_BACKEND.
   qdrant:
     image: qdrant/qdrant:latest
     restart: unless-stopped
 
     ports:
-      - "6333:6333"
-      - "6334:6334"
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
 
     volumes:
       - qdrant_data:/qdrant/storage
 
-
-  # ==========================================
-  # pgAdmin
-  # ==========================================
-  pgadmin:
-    image: dpage/pgadmin4:latest
+  chroma:
+    image: chromadb/chroma:latest
     restart: unless-stopped
-
     environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
-
-    ports:
-      - "5050:80"
-
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
     volumes:
-      - pgadmin_data:/var/lib/pgadmin
+      - chroma_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v2/heartbeat', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
-    depends_on:
-      db:
-        condition: service_healthy
-
-
-  # ==========================================
-  # FastAPI Backend
-  # ==========================================
   app:
     <<: *backend
 
-    container_name: ai_chatbot_backend
+    container_name: rag_standalone_api
     restart: unless-stopped
 
     init: true
 
     env_file:
-      - .env
+      - ${RAG_ENV_FILE:-.env}
 
     environment:
-      USER_AGENT: ${USER_AGENT:-AI_training_L1_Batch_01}
+      USER_AGENT: ${USER_AGENT:-RAG-Standalone}
       SERVICE_ROLE: api
       WATCHFILES_FORCE_POLLING: "true"
 
     ports:
       - "8000:8000"
-      - "5678:5678"
 
     volumes:
       - .:/app
@@ -108,13 +96,15 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      chroma:
+        condition: service_healthy
 
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=3)"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
       interval: 10s
       timeout: 5s
       retries: 10
@@ -123,37 +113,27 @@ services:
     command:
       - sh
       - -c
-      - |
-        alembic upgrade head &&
-        python -Xfrozen_modules=off -m debugpy \
-          --listen 0.0.0.0:5678 \
-          -m uvicorn main:app \
-          --host 0.0.0.0 \
-          --port 8000 \
-          --reload \
-          --reload-dir /app
+      - alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
 
-  # ==========================================
-  # Background Worker
-  # ==========================================
   worker:
     <<: *backend
 
-    container_name: ai_chatbot_worker
+    container_name: rag_standalone_worker
     restart: unless-stopped
 
     init: true
 
     env_file:
-      - .env
+      - ${RAG_ENV_FILE:-.env}
 
     environment:
-      USER_AGENT: ${USER_AGENT:-AI_training_L1_Batch_01}
+      USER_AGENT: ${USER_AGENT:-RAG-Standalone}
       SERVICE_ROLE: worker
+      PORT: 8001
 
     ports:
-      - "5679:5679"
+      - "127.0.0.1:8001:8001"
 
     volumes:
       - .:/app
@@ -163,26 +143,22 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+      chroma:
+        condition: service_healthy
 
     command:
-      - watchfiles
-      - --filter
       - python
-      - "python -Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5679 worker.py"
-      - /app
+      - worker.py
 
 
-  # ==========================================
-  # React + Vite Frontend
-  # ==========================================
   frontend:
     build:
       context: ./ai-document-workspace
       dockerfile: Dockerfile
       target: development
 
-    image: ai-chatbot-frontend:dev
-    container_name: ai_chatbot_frontend
+    image: rag-standalone-frontend:dev
+    container_name: rag_standalone_frontend
 
     restart: unless-stopped
 
@@ -190,7 +166,7 @@ services:
     working_dir: /app
 
     environment:
-      VITE_API_BASE_URL: /api
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
 
     ports:
       - "3000:3000"
@@ -216,5 +192,5 @@ services:
 volumes:
   postgres_data:
   qdrant_data:
-  pgadmin_data:
+  chroma_data:
   frontend_node_modules:

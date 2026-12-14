@@ -30,7 +30,7 @@ import {
   type AIProvider,
 } from '../../store/slices/providerSlice';
 
-import { mockProviders } from '../../mocks/data/providers';
+import { providerOptions } from '../../config/providerCatalog';
 import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
 import { useSaveProviderConfigMutation } from '../../store/api/providerApi';
 
@@ -203,7 +203,7 @@ function ProviderSetupPage() {
 
           <Typography color="text.secondary">
             Bring your own API key to power document analysis, conversations,
-            and AI-generated artifacts.
+            and document retrieval.
           </Typography>
         </Stack>
 
@@ -229,7 +229,7 @@ function ProviderSetupPage() {
                 gap: 1.5,
               }}
             >
-              {mockProviders.map((provider) => {
+              {providerOptions.map((provider) => {
                 const isSelected = selectedProvider === provider.id;
 
                 return (

@@ -8,19 +8,21 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 # in Base.metadata before Alembic compares the schema.
 import app.models  # noqa: F401
 from alembic import context
-from app.config.database import Base
+from app.config.database import Base, build_database_url
 from app.config.settings import settings
 
 config = context.config
 
 
-# Build the same database URL used by the application
-database_url = f"{settings.database_url}/{settings.database_name}"
+# Use the same PostgreSQL async driver and managed-database options as the API.
+database_url = build_database_url(
+    settings.database_url,
+    settings.database_name,
+).render_as_string(hide_password=False)
 
-# Override sqlalchemy.url from alembic.ini
 config.set_main_option(
     "sqlalchemy.url",
-    database_url,
+    database_url.replace("%", "%%"),
 )
 
 

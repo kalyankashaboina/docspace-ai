@@ -8,11 +8,13 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "authlib>=1.9.1",
+    "cloudinary>=1.48.0",
     "cryptography>=44.0.0",
     "email-validator>=2.3.0",
+    "fastembed>=0.7.3",
     "fastapi>=0.162.0",
     "httpx>=0.28.1",
-    "langchain>=1.4.7",
+    "langchain-core>=1.7.0",
     "langchain-chroma",
     "langchain-community>=0.4.2",
     "langchain-openai>=1.7.3",
@@ -27,23 +29,15 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.32",
     "qdrant-client>=1.20.0",
-    "sentence-transformers>=6.2.0",
     "sqlalchemy[asyncio]>=2.1.6",
-    "unstructured>=0.27.35",
     "uvicorn[standard]>=0.54.0",
 ]
 
 [dependency-groups]
 dev = [
-    "debugpy>=1.8.22",
-    "ipykernel>=7.4.0",
-    "ipywidgets>=8.1.9",
     "mypy",
-    "pandas>=2.2.3",
-    "pre-commit>=4.7.0",
     "pytest>=9.1.1",
     "ruff>=0.17.3",
-    "streamlit>=1.66.1",
 ]
 
 [tool.ruff]
@@ -54,5 +48,5 @@ select = ["E", "F", "I", "B"]
 ignore = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["authlib.*", "openpyxl.*"]
+module = ["authlib.*", "cloudinary.*", "openpyxl.*"]
 ignore_missing_imports = true

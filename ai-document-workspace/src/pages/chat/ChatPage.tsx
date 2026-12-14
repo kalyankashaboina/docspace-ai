@@ -48,9 +48,10 @@ import {
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
 
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
+import env from '../../config/env';
 
 import {
   useUploadDocumentMutation,
@@ -474,14 +475,6 @@ function MarkdownContent({ content, onCopy }: MarkdownContentProps) {
 function ChatPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const location = useLocation();
-  const routeState = location.state as
-    | { templatePrompt?: unknown }
-    | null;
-  const initialTemplatePrompt =
-    typeof routeState?.templatePrompt === 'string'
-      ? routeState.templatePrompt
-      : '';
   const activeConversationId = searchParams.get('conversationId');
   const isNewConversation = !activeConversationId;
   const {
@@ -516,7 +509,7 @@ function ChatPage() {
 
   const [fetchConversationMessages] = useLazyGetConversationMessagesQuery();
 
-  const [input, setInput] = useState(initialTemplatePrompt);
+  const [input, setInput] = useState('');
 
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingAttachment[]
@@ -913,10 +906,7 @@ function ChatPage() {
         },
       ]);
 
-      const configuredBaseUrl =
-        import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
-
-      const baseUrl = configuredBaseUrl.replace(/\/+$/, '');
+      const baseUrl = env.API_BASE_URL.replace(/\/+$/, '');
 
       const streamUrl = `${baseUrl}/conversations/${encodeURIComponent(conversationId)}/messages/stream`;
 

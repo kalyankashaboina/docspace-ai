@@ -24,3 +24,27 @@ def get_vector_store() -> VectorStore:
         return cast(VectorStore, chroma)
 
     raise RAGConfigurationError()
+
+
+async def check_vector_store_connection() -> None:
+    """Check connectivity for the configured vector-store backend."""
+
+    if settings.vector_store_backend == VectorStoreBackend.qdrant:
+        from app.rag.store.qdrant import health_check
+    elif settings.vector_store_backend == VectorStoreBackend.chroma:
+        from app.rag.store.chroma import health_check
+    else:
+        raise RAGConfigurationError()
+
+    await health_check()
+
+
+async def initialize_vector_store() -> None:
+    """Initialize backend-specific schema without coupling callers to a provider."""
+
+    if settings.vector_store_backend == VectorStoreBackend.qdrant:
+        from app.rag.store.qdrant import initialize
+
+        await initialize()
+    elif settings.vector_store_backend != VectorStoreBackend.chroma:
+        raise RAGConfigurationError()

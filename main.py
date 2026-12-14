@@ -1,3 +1,4 @@
+import json
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -8,20 +9,19 @@ from app.config.database import database
 from app.config.settings import settings
 from app.exceptions.chat_app_exceptions import AppException
 from app.middleware.logging_middleware import logger_middleware
-from app.routers.artifact import router as artifact_router
+from app.rag.store import vector_database
 from app.routers.auth import router as auth
 from app.routers.conversation import router as conversation_router
 from app.routers.document import router as document_router
 from app.routers.message import router as message_router
-from app.routers.template import router as template_router
 from app.routers.user import router as user_router
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await database.connect()
-
     try:
+        await database.connect()
+        await vector_database.connect()
         yield
     finally:
         await database.close()
@@ -33,12 +33,41 @@ app = FastAPI(
 )
 
 
+def get_allowed_origins() -> list[str]:
+    """Resolve explicit browser origins without enabling credentialed wildcards."""
+
+    configured_origins = settings.cors_allowed_origins.strip()
+    if configured_origins.startswith("["):
+        parsed_origins = json.loads(configured_origins)
+        if not isinstance(parsed_origins, list) or not all(
+            isinstance(origin, str) for origin in parsed_origins
+        ):
+            raise ValueError("CORS_ALLOWED_ORIGINS must contain a list of strings.")
+        extra_origins = parsed_origins
+    else:
+        extra_origins = configured_origins.split(",") if configured_origins else []
+
+    allowed_origins = {
+        origin.strip().rstrip("/")
+        for origin in [settings.frontend_url, *extra_origins]
+        if origin.strip()
+    }
+
+    if (settings.environment or "development").lower() not in {
+        "production",
+        "prod",
+    }:
+        allowed_origins.add("http://localhost:3000")
+
+    if "*" in allowed_origins:
+        raise ValueError("CORS_ALLOWED_ORIGINS cannot include a wildcard.")
+
+    return sorted(allowed_origins)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        settings.frontend_url,
-        "http://localhost:3000",
-    ],
+    allow_origins=get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -53,8 +82,6 @@ app.include_router(conversation_router)
 app.include_router(message_router)
 app.include_router(auth)
 app.include_router(document_router)
-app.include_router(artifact_router)
-app.include_router(template_router)
 
 
 @app.exception_handler(AppException)
@@ -83,12 +110,19 @@ async def health_api() -> dict[str, str]:
     res = await database.db_health()
 
     if res:
+        try:
+            await vector_database.health_check()
+        except ConnectionError:
+            return {
+                "message": "Vector database unhealthy",
+                "status": "error",
+            }
         return {
-            "message": "DB healthy",
+            "message": "Database and vector store healthy",
             "status": "ok",
         }
 
     return {
-        "message": "DB unhealthy",
+        "message": "Database unhealthy",
         "status": "error",
     }

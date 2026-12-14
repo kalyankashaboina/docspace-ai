@@ -1,4 +1,4 @@
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import UUID
 
 from app.storage.base import StorageName
@@ -13,13 +13,15 @@ def store_document_file(
     document_version: int,
     original_filename: str,
 ) -> str:
-    safe_filename = Path(original_filename).name
+    safe_filename = PureWindowsPath(original_filename).name
 
     if not safe_filename or safe_filename in {".", ".."}:
         raise ValueError("Invalid document filename.")
 
     storage_path = PurePosixPath(
         str(user_id),
+        str(document_id),
+        f"v{document_version}",
         safe_filename,
     )
 

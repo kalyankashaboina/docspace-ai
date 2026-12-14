@@ -11,6 +11,7 @@ class GoogleUserInfo(TypedDict, total=False):
     sub: str
     email: str
     name: str
+    email_verified: bool
 
 
 class AuthService:
@@ -38,6 +39,12 @@ class AuthService:
                 detail="Google account email is missing",
             )
 
+        if user_info.get("email_verified") is not True:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Google account email is not verified",
+            )
+
         if not name:
             name = email.split("@", 1)[0]
 
@@ -55,6 +62,17 @@ class AuthService:
         )
 
         if user is not None:
+            if user.google_id is None:
+                return await self.repo.link_google_user(
+                    db=db,
+                    user=user,
+                    google_id=google_id,
+                )
+            if user.google_id != google_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Email is linked to a different Google account",
+                )
             return user
 
         return await self.repo.create_google_user(

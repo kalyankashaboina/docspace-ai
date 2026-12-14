@@ -1,22 +1,16 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 
+import env from '../../config/env';
+
 export const baseApi = createApi({
   reducerPath: 'api',
 
   baseQuery: fetchBaseQuery({
-    baseUrl: import.meta.env.VITE_API_BASE_URL ?? '/api',
+    baseUrl: env.API_BASE_URL,
     credentials: 'include',
   }),
 
-  tagTypes: [
-    'User',
-    'Conversation',
-    'Message',
-    'Document',
-    'Artifact',
-    'Template',
-    'Provider',
-  ],
+  tagTypes: ['User', 'Conversation', 'Message', 'Document', 'Provider'],
 
   endpoints: () => ({}),
 });

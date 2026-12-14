@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import math
 
-from app.rag.embedding.embedder_model import get_embedding_model
+from app.rag.embedding.embedder_model import encode_texts
 from app.rag.exceptions import RAGEmbeddingError, RAGValidationError
 
 
@@ -16,17 +17,7 @@ async def embed_documents(
     if not normalized_texts:
         return []
 
-    try:
-        embeddings = await asyncio.to_thread(
-            get_embedding_model().encode,
-            normalized_texts,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-        )
-    except Exception as error:
-        raise RAGEmbeddingError() from error
-
-    return embeddings.tolist()
+    return await generate_embeddings(normalized_texts)
 
 
 async def embed_query(
@@ -36,17 +27,26 @@ async def embed_query(
 
     normalized_text = validate_text(text)
 
+    return (await generate_embeddings([normalized_text]))[0]
+
+
+async def generate_embeddings(texts: list[str]) -> list[list[float]]:
+    """Generate normalized vectors while keeping model work off the event loop."""
+
     try:
-        embedding = await asyncio.to_thread(
-            get_embedding_model().encode,
-            normalized_text,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-        )
+        embeddings = await asyncio.to_thread(encode_texts, texts)
+        if len(embeddings) != len(texts):
+            raise ValueError("Embedding count did not match the input count.")
+        return [normalize_embedding(embedding) for embedding in embeddings]
     except Exception as error:
         raise RAGEmbeddingError() from error
 
-    return embedding.tolist()
+
+def normalize_embedding(embedding: list[float]) -> list[float]:
+    magnitude = math.sqrt(sum(value * value for value in embedding))
+    if not math.isfinite(magnitude) or magnitude == 0:
+        raise ValueError("Embedding vector has an invalid norm.")
+    return [value / magnitude for value in embedding]
 
 
 def validate_text(

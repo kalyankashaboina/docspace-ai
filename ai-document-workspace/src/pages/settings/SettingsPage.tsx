@@ -32,7 +32,7 @@ import {
 
 import type { AIProvider } from '../../store/slices/providerSlice';
 
-import { mockProviders } from '../../mocks/data/providers';
+import { providerOptions } from '../../config/providerCatalog';
 import {
   useDeleteProviderConfigMutation,
   useGetProviderConfigQuery,
@@ -54,8 +54,9 @@ function SettingsPage() {
   const [activeSection, setActiveSection] =
     useState<SettingsSection>('appearance');
 
-  const [draftProvider, setDraftProvider] =
-    useState<AIProvider | null>('azure-openai');
+  const [draftProvider, setDraftProvider] = useState<AIProvider | null>(
+    'azure-openai',
+  );
   const [draftModel, setDraftModel] = useState('');
   const [endpoint, setEndpoint] = useState('');
   const [apiVersion, setApiVersion] = useState('');
@@ -72,15 +73,16 @@ function SettingsPage() {
     refetch: refetchProviderConfig,
   } = useGetProviderConfigQuery();
   const providerConfig = providerConfigResponse?.data ?? null;
-  const [saveProviderConfig, { error: providerSaveError, isLoading: isSaving }] =
-    useSaveProviderConfigMutation();
+  const [
+    saveProviderConfig,
+    { error: providerSaveError, isLoading: isSaving },
+  ] = useSaveProviderConfigMutation();
   const [
     deleteProviderConfig,
     { error: providerDeleteError, isLoading: isDeleting },
   ] = useDeleteProviderConfigMutation();
 
-  const deploymentName =
-    draftModel || providerConfig?.deployment_name || '';
+  const deploymentName = draftModel || providerConfig?.deployment_name || '';
   const resourceEndpoint = endpoint || providerConfig?.endpoint || '';
   const selectedApiVersion =
     apiVersion || providerConfig?.api_version || '2024-10-21';
@@ -96,7 +98,9 @@ function SettingsPage() {
     setProviderSuccess(false);
 
     if (draftProvider !== 'azure-openai') {
-      setProviderError('Azure OpenAI is the only provider available right now.');
+      setProviderError(
+        'Azure OpenAI is the only provider available right now.',
+      );
       return;
     }
 
@@ -245,23 +249,19 @@ function SettingsPage() {
 
         <Typography variant="body2" color="text.secondary">
           Configure the AI provider and model used for conversations, document
-          analysis, and generated artifacts.
+          analysis, and document retrieval.
         </Typography>
       </Box>
 
       <Alert
         severity={providerConfig ? 'success' : 'info'}
         icon={
-          providerConfig ? (
-            <CheckCircleRoundedIcon />
-          ) : (
-            <InfoOutlinedIcon />
-          )
+          providerConfig ? <CheckCircleRoundedIcon /> : <InfoOutlinedIcon />
         }
       >
         {providerConfig
           ? `Your Azure OpenAI deployment "${providerConfig.deployment_name}" is configured for chat and image document analysis.`
-          : 'No personal provider is configured. The application default will be used until you save your Azure OpenAI credentials.'}
+          : 'No personal provider is configured. Save your Azure OpenAI credentials before starting an AI chat.'}
       </Alert>
 
       <Card variant="outlined" className="settings-card">
@@ -271,7 +271,7 @@ function SettingsPage() {
           </Typography>
 
           <Box className="settings-provider-grid">
-            {mockProviders.map((provider) => {
+            {providerOptions.map((provider) => {
               const isSelected = draftProvider === provider.id;
 
               return (

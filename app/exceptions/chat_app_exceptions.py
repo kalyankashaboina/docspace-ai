@@ -97,36 +97,6 @@ class DocumentFileNotFound(AppException):
     detail = "Document file not found"
 
 
-class ArtifactNotFound(AppException):
-    status_code = 404
-    detail = "Artifact not found"
-
-
-class ArtifactFileNotFound(AppException):
-    status_code = 404
-    detail = "Artifact file not found"
-
-
-class ArtifactEmpty(AppException):
-    status_code = 400
-    detail = "Artifact file is empty"
-
-
-class ArtifactUnsupported(AppException):
-    status_code = 415
-    detail = "Generated artifact file type is not supported"
-
-
-class ArtifactTooLarge(AppException):
-    status_code = 413
-    detail = "Generated artifacts cannot exceed 20 MB"
-
-
-class TemplateNotFound(AppException):
-    status_code = 404
-    detail = "Template not found"
-
-
 class DocumentArchived(AppException):
     status_code = 409
     detail = "Document is archived"
