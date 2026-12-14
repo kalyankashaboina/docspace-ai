@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@latest/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "vite.config.ts",
+    "vite.prod.config.ts"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx,js,jsx}",
+    "*.config.{ts,js,mjs,cjs}"
+  ],
+  "ignore": [
+    "src/assets/**"
+  ]
+}

@@ -1,4 +1,10 @@
-import { useMemo, useState, type MouseEvent, type ReactElement } from 'react';
+import {
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactElement,
+} from 'react';
 
 import {
   Alert,
@@ -19,7 +25,6 @@ import {
   Snackbar,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from '@mui/material';
 
@@ -32,23 +37,30 @@ import SlideshowOutlinedIcon from '@mui/icons-material/SlideshowOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
-import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined';
 import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlineRounded';
 import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
+import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
-import { mockArtifacts } from '../../mocks/data/artifacts';
-
 import type { Artifact, ArtifactStatus } from '../../types/artifact.types';
+import {
+  type BackendArtifact,
+  useCreateArtifactMutation,
+  useDeleteArtifactMutation,
+  useDownloadArtifactMutation,
+  useGetArtifactsQuery,
+  useRenameArtifactMutation,
+} from '../../store/api/artifactApi';
+import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
+import { downloadFile } from '../../utils/downloadFile';
 
 import './ArtifactsPage.scss';
 
 type ArtifactFilter = 'all' | 'pdf' | 'docx' | 'xlsx' | 'pptx';
-type StatusFilter = 'all' | ArtifactStatus;
 
 interface ArtifactMenuState {
   anchorEl: HTMLElement;
@@ -119,12 +131,60 @@ function formatDate(value: string): string {
   }).format(date);
 }
 
+function mapArtifact(artifact: BackendArtifact): Artifact {
+  const extension = artifact.filename.split('.').pop()?.toLowerCase();
+  if (
+    extension !== 'pdf' &&
+    extension !== 'docx' &&
+    extension !== 'xlsx' &&
+    extension !== 'pptx'
+  ) {
+    throw new Error(`Unsupported artifact format: ${artifact.filename}`);
+  }
+  return {
+    id: artifact.id,
+    title: artifact.filename.replace(/\.[^.]+$/, ''),
+    type: extension,
+    status: 'completed',
+    createdAt: artifact.created_at,
+  };
+}
+
+function getApiErrorMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'data' in error) {
+    const data = error.data;
+    if (data && typeof data === 'object') {
+      if ('message' in data && typeof data.message === 'string') {
+        return data.message;
+      }
+      if ('detail' in data && typeof data.detail === 'string') {
+        return data.detail;
+      }
+    }
+  }
+  if (error instanceof Error) return error.message;
+  return 'The request could not be completed. Please try again.';
+}
+
 function ArtifactsPage() {
-  const [artifacts, setArtifacts] = useState<Artifact[]>(mockArtifacts);
+  const {
+    data: artifactsResponse,
+    isLoading: isArtifactsLoading,
+    error: artifactsError,
+  } = useGetArtifactsQuery();
+  const artifacts = useMemo(
+    () => (artifactsResponse?.data ?? []).map(mapArtifact),
+    [artifactsResponse],
+  );
+  const [renameArtifactMutation] = useRenameArtifactMutation();
+  const [deleteArtifactMutation] = useDeleteArtifactMutation();
+  const [downloadArtifactMutation] = useDownloadArtifactMutation();
+  const [createArtifactMutation, { isLoading: isUploading }] =
+    useCreateArtifactMutation();
+  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<ArtifactFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
   const [selectedArtifact, setSelectedArtifact] = useState<Artifact | null>(
     null,
@@ -154,10 +214,7 @@ function ArtifactsPage() {
   const counts = useMemo(
     () => ({
       all: artifacts.length,
-      completed: artifacts.filter((item) => item.status === 'completed').length,
-      generating: artifacts.filter((item) => item.status === 'generating')
-        .length,
-      failed: artifacts.filter((item) => item.status === 'failed').length,
+      completed: artifacts.length,
     }),
     [artifacts],
   );
@@ -173,12 +230,9 @@ function ArtifactsPage() {
 
       const matchesType = typeFilter === 'all' || artifact.type === typeFilter;
 
-      const matchesStatus =
-        statusFilter === 'all' || artifact.status === statusFilter;
-
-      return matchesSearch && matchesType && matchesStatus;
+      return matchesSearch && matchesType;
     });
-  }, [artifacts, search, typeFilter, statusFilter]);
+  }, [artifacts, search, typeFilter]);
 
   const showSnackbar = (
     message: string,
@@ -217,7 +271,7 @@ function ArtifactsPage() {
     handleCloseMenu();
   };
 
-  const handleRename = () => {
+  const handleRename = async () => {
     if (!renameArtifactId) return;
 
     const trimmedValue = renameValue.trim();
@@ -227,17 +281,20 @@ function ArtifactsPage() {
       return;
     }
 
-    setArtifacts((current) =>
-      current.map((item) =>
-        item.id === renameArtifactId ? { ...item, title: trimmedValue } : item,
-      ),
-    );
-
-    setSelectedArtifact((current) =>
-      current?.id === renameArtifactId
-        ? { ...current, title: trimmedValue }
-        : current,
-    );
+    try {
+      const response = await renameArtifactMutation({
+        artifactId: renameArtifactId,
+        title: trimmedValue,
+      }).unwrap();
+      setSelectedArtifact(
+        selectedArtifact?.id === renameArtifactId
+          ? mapArtifact(response.data)
+          : selectedArtifact,
+      );
+    } catch (error) {
+      showSnackbar(getApiErrorMessage(error), 'error');
+      return;
+    }
 
     setRenameDialogOpen(false);
     setRenameValue('');
@@ -256,12 +313,15 @@ function ArtifactsPage() {
     handleCloseMenu();
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!artifactToDelete) return;
 
-    setArtifacts((current) =>
-      current.filter((item) => item.id !== artifactToDelete.id),
-    );
+    try {
+      await deleteArtifactMutation(artifactToDelete.id).unwrap();
+    } catch (error) {
+      showSnackbar(getApiErrorMessage(error), 'error');
+      return;
+    }
 
     if (selectedArtifact?.id === artifactToDelete.id) {
       setSelectedArtifact(null);
@@ -273,31 +333,30 @@ function ArtifactsPage() {
     showSnackbar('Artifact deleted.');
   };
 
-  const handleRetry = (artifact: Artifact) => {
-    setArtifacts((current) =>
-      current.map((item) =>
-        item.id === artifact.id ? { ...item, status: 'generating' } : item,
-      ),
-    );
+  const handleDownload = async (artifact: Artifact) => {
+    try {
+      const blob = await downloadArtifactMutation(artifact.id).unwrap();
+      downloadFile(blob, `${artifact.title}.${artifact.type}`);
+    } catch (error) {
+      showSnackbar(getApiErrorMessage(error), 'error');
+    }
+  };
 
-    setSelectedArtifact((current) =>
-      current?.id === artifact.id
-        ? { ...current, status: 'generating' }
-        : current,
-    );
-
-    handleCloseMenu();
-
-    showSnackbar(
-      'Generation retry simulated. No backend job was started.',
-      'info',
-    );
+  const handleUpload = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      await createArtifactMutation({ file }).unwrap();
+      showSnackbar('Artifact uploaded.');
+    } catch (error) {
+      showSnackbar(getApiErrorMessage(error), 'error');
+    } finally {
+      if (uploadInputRef.current) uploadInputRef.current.value = '';
+    }
   };
 
   const clearFilters = () => {
     setSearch('');
     setTypeFilter('all');
-    setStatusFilter('all');
   };
 
   const renderArtifactCard = (artifact: Artifact) => {
@@ -317,19 +376,6 @@ function ArtifactsPage() {
             className="artifact-card__type"
           />
 
-          {artifact.status === 'generating' && (
-            <Box className="artifact-card__generating">
-              <AccessTimeRoundedIcon />
-              <Typography variant="caption">Generating</Typography>
-            </Box>
-          )}
-
-          {artifact.status === 'failed' && (
-            <Box className="artifact-card__failed">
-              <ErrorOutlineRoundedIcon />
-              <Typography variant="caption">Generation failed</Typography>
-            </Box>
-          )}
         </Box>
 
         <CardContent className="artifact-card__content">
@@ -378,41 +424,14 @@ function ArtifactsPage() {
               Details
             </Button>
 
-            {artifact.status === 'failed' ? (
-              <Button
-                size="small"
-                variant="contained"
-                startIcon={<RefreshRoundedIcon />}
-                onClick={() => handleRetry(artifact)}
-              >
-                Retry
-              </Button>
-            ) : (
-              <Tooltip
-                title={
-                  artifact.status === 'generating'
-                    ? 'The file will be available after generation finishes.'
-                    : 'Downloads will be available when a generated file is attached.'
-                }
-              >
-                <span>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={
-                      artifact.status === 'completed' ? (
-                        <FileDownloadOutlinedIcon />
-                      ) : undefined
-                    }
-                    disabled
-                  >
-                    {artifact.status === 'generating'
-                      ? 'Preparing'
-                      : 'Download'}
-                  </Button>
-                </span>
-              </Tooltip>
-            )}
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<FileDownloadOutlinedIcon />}
+              onClick={() => void handleDownload(artifact)}
+            >
+              Download
+            </Button>
           </Box>
         </CardContent>
       </Card>
@@ -421,6 +440,13 @@ function ArtifactsPage() {
 
   return (
     <Box className="artifacts-page">
+      <input
+        ref={uploadInputRef}
+        type="file"
+        accept=".pdf,.docx,.xlsx,.pptx"
+        hidden
+        onChange={(event) => void handleUpload(event.target.files?.[0])}
+      />
       <Sidebar />
 
       <Box component="main" className="artifacts-main">
@@ -494,29 +520,6 @@ function ArtifactsPage() {
           </Box>
 
           <Box className="artifact-stat">
-            <Typography variant="caption" color="text.secondary">
-              Generating
-            </Typography>
-            <Typography
-              variant="h5"
-              color="warning.main"
-              sx={{ fontWeight: 700 }}
-            >
-              {counts.generating}
-            </Typography>
-          </Box>
-
-          <Box className="artifact-stat">
-            <Typography variant="caption" color="text.secondary">
-              Failed
-            </Typography>
-            <Typography
-              variant="h5"
-              color="error.main"
-              sx={{ fontWeight: 700 }}
-            >
-              {counts.failed}
-            </Typography>
           </Box>
         </Box>
 
@@ -556,21 +559,6 @@ function ArtifactsPage() {
             <MenuItem value="pptx">Presentation</MenuItem>
           </TextField>
 
-          <TextField
-            select
-            size="small"
-            label="Status"
-            value={statusFilter}
-            onChange={(event) =>
-              setStatusFilter(event.target.value as StatusFilter)
-            }
-            className="artifacts-filter"
-          >
-            <MenuItem value="all">All statuses</MenuItem>
-            <MenuItem value="completed">Completed</MenuItem>
-            <MenuItem value="generating">Generating</MenuItem>
-            <MenuItem value="failed">Failed</MenuItem>
-          </TextField>
         </Box>
 
         <Box className="artifacts-results-header">
@@ -585,14 +573,27 @@ function ArtifactsPage() {
             </Typography>
           </Box>
 
-          {(search || typeFilter !== 'all' || statusFilter !== 'all') && (
+          <Button
+            variant="contained"
+            startIcon={<FileUploadOutlinedIcon />}
+            onClick={() => uploadInputRef.current?.click()}
+            disabled={isUploading}
+          >
+            {isUploading ? 'Uploading…' : 'Upload artifact'}
+          </Button>
+
+          {(search || typeFilter !== 'all') && (
             <Button size="small" onClick={clearFilters}>
               Clear filters
             </Button>
           )}
         </Box>
 
-        {filteredArtifacts.length > 0 ? (
+        {artifactsError && <ApiErrorAlert error={artifactsError} />}
+
+        {isArtifactsLoading ? (
+          <Typography color="text.secondary">Loading artifacts…</Typography>
+        ) : filteredArtifacts.length > 0 ? (
           <Box className="artifacts-grid">
             {filteredArtifacts.map(renderArtifactCard)}
           </Box>
@@ -638,21 +639,6 @@ function ArtifactsPage() {
           <EditOutlinedIcon fontSize="small" sx={{ mr: 1.5 }} />
           Rename
         </MenuItem>
-
-        {getMenuArtifact()?.status === 'failed' && (
-          <MenuItem
-            onClick={() => {
-              const artifact = getMenuArtifact();
-
-              if (artifact) {
-                handleRetry(artifact);
-              }
-            }}
-          >
-            <RefreshRoundedIcon fontSize="small" sx={{ mr: 1.5 }} />
-            Retry generation
-          </MenuItem>
-        )}
 
         <Divider />
 
@@ -748,39 +734,15 @@ function ArtifactsPage() {
                   </Typography>
                 </Box>
 
-                <Box className="artifact-detail-row">
-                  <Typography variant="body2" color="text.secondary">
-                    Template ID
-                  </Typography>
-
-                  <Typography variant="body2">
-                    {selectedArtifact.templateId ?? 'Not specified'}
-                  </Typography>
-                </Box>
-
                 <Alert severity="info">
-                  This artifact currently contains mock metadata only. File
-                  preview and download will be available when generated file
-                  content is connected.
+                  This file is stored in your account. Download it from the
+                  artifacts list.
                 </Alert>
               </Stack>
             </DialogContent>
 
             <DialogActions sx={{ p: 2 }}>
               <Button onClick={() => setSelectedArtifact(null)}>Close</Button>
-
-              {selectedArtifact.status === 'failed' && (
-                <Button
-                  variant="contained"
-                  startIcon={<RefreshRoundedIcon />}
-                  onClick={() => {
-                    handleRetry(selectedArtifact);
-                    setSelectedArtifact(null);
-                  }}
-                >
-                  Retry
-                </Button>
-              )}
             </DialogActions>
           </>
         )}

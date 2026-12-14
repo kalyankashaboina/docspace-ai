@@ -18,14 +18,21 @@ function getStatus(error: ApiError): number | string | undefined {
 function getMessage(error: ApiError): string | undefined {
   if (!error) return undefined;
   if ('status' in error) {
-    if (
-      'data' in error &&
-      typeof error.data === 'object' &&
-      error.data !== null &&
-      'message' in error.data
-    ) {
-      const message = (error.data as { message?: unknown }).message;
-      if (typeof message === 'string') return message;
+    if ('data' in error && typeof error.data === 'object' && error.data !== null) {
+      const data = error.data as { message?: unknown; detail?: unknown };
+      if (typeof data.message === 'string') return data.message;
+      if (typeof data.detail === 'string') return data.detail;
+      if (Array.isArray(data.detail)) {
+        const messages = data.detail
+          .map((item) => {
+            if (typeof item !== 'object' || item === null || !('msg' in item)) {
+              return undefined;
+            }
+            return typeof item.msg === 'string' ? item.msg : undefined;
+          })
+          .filter((message): message is string => Boolean(message));
+        if (messages.length > 0) return messages.join('; ');
+      }
     }
     if ('error' in error && typeof error.error === 'string') return error.error;
   }

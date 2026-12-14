@@ -13,6 +13,7 @@ import {
   Card,
   CardContent,
   Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -52,15 +53,23 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
-
-import { mockDocuments } from '../../mocks/data/documents';
 
 import type {
   DocumentStatus,
   WorkspaceDocument,
 } from '../../types/document.types';
+import {
+  useDeleteDocumentMutation,
+  useDownloadDocumentMutation,
+  useGetDocumentsQuery,
+  useRenameDocumentMutation,
+  useUploadDocumentFileMutation,
+} from '../../store/api/documentApi';
+import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
+import { downloadFile } from '../../utils/downloadFile';
 
 import './DocumentsPage.scss';
 
@@ -83,6 +92,22 @@ const ACCEPTED_EXTENSIONS = [
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 
+function getRequestErrorMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'data' in error) {
+    const data = error.data;
+    if (data && typeof data === 'object') {
+      if ('message' in data && typeof data.message === 'string') {
+        return data.message;
+      }
+      if ('detail' in data && typeof data.detail === 'string') {
+        return data.detail;
+      }
+    }
+  }
+  if (error instanceof Error) return error.message;
+  return 'The request could not be completed. Please try again.';
+}
+
 const STATUS_LABELS: Record<DocumentStatus, string> = {
   uploading: 'Uploading',
   processing: 'Processing',
@@ -92,7 +117,21 @@ const STATUS_LABELS: Record<DocumentStatus, string> = {
   indexing: 'Indexing',
   ready: 'Ready',
   failed: 'Failed',
+  archived: 'Archived',
 };
+
+function mapDocumentStatus(
+  status: 'active' | 'archived',
+  ingestionStatus?: string | null,
+): DocumentStatus {
+  if (status === 'archived') return 'archived';
+  if (ingestionStatus === 'failed' || ingestionStatus === 'skipped') {
+    return 'failed';
+  }
+  if (ingestionStatus === 'completed') return 'ready';
+  if (ingestionStatus === 'queued') return 'uploading';
+  return 'processing';
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) {
@@ -209,9 +248,34 @@ function getStatusColor(
 }
 
 function DocumentsPage() {
-  const [documents, setDocuments] = useState<WorkspaceDocument[]>(() =>
-    mockDocuments.map((document) => ({ ...document })),
+  const {
+    data: documentsResponse,
+    isLoading: isDocumentsLoading,
+    error: documentsError,
+  } = useGetDocumentsQuery();
+  const documents = useMemo<WorkspaceDocument[]>(
+    () =>
+      (documentsResponse?.data ?? []).map((document) => ({
+        id: document.id,
+        name: document.name,
+        originalFilename: document.original_filename ?? document.name,
+        mimeType: document.mime_type ?? 'application/octet-stream',
+        fileSize: document.file_size ?? 0,
+        status: mapDocumentStatus(
+          document.status,
+          document.ingestion_status,
+        ),
+        uploadedAt: document.created_at,
+        progress:
+          document.ingestion_status === 'completed' ? 100 : 0,
+      })),
+    [documentsResponse],
   );
+  const [uploadDocument, { isLoading: isUploading }] =
+    useUploadDocumentFileMutation();
+  const [renameDocumentMutation] = useRenameDocumentMutation();
+  const [deleteDocumentMutation] = useDeleteDocumentMutation();
+  const [downloadDocumentMutation] = useDownloadDocumentMutation();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -265,7 +329,8 @@ function DocumentsPage() {
       total: documents.length,
       ready: documents.filter((document) => document.status === 'ready').length,
       processing: documents.filter(
-        (document) => !['ready', 'failed'].includes(document.status),
+        (document) =>
+          !['ready', 'failed', 'archived'].includes(document.status),
       ).length,
       failed: documents.filter((document) => document.status === 'failed')
         .length,
@@ -329,7 +394,7 @@ function DocumentsPage() {
     return validFiles;
   };
 
-  const handleFiles = (fileList: FileList | null) => {
+  const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) {
       return;
     }
@@ -340,46 +405,24 @@ function DocumentsPage() {
       return;
     }
 
-    const newDocuments: WorkspaceDocument[] = validFiles.map((file) => ({
-      id: `doc-${crypto.randomUUID()}`,
-      name: file.name.replace(/\.[^/.]+$/, ''),
-      originalFilename: file.name,
-      mimeType: file.type || 'application/octet-stream',
-      fileSize: file.size,
-      status: 'uploading',
-      uploadedAt: new Date().toISOString(),
-      progress: 0,
-    }));
-
-    setDocuments((current) => [...newDocuments, ...current]);
-
-    /*
-     * Mock-only upload lifecycle.
-     * No file bytes are sent to an API or persisted.
-     */
-    newDocuments.forEach((document) => {
-      let progress = 0;
-
-      const intervalId = window.setInterval(() => {
-        progress = Math.min(progress + 25, 100);
-
-        setDocuments((current) =>
-          current.map((item) =>
-            item.id === document.id
-              ? {
-                  ...item,
-                  progress,
-                  status: progress === 100 ? 'ready' : 'uploading',
-                }
-              : item,
-          ),
-        );
-
-        if (progress >= 100) {
-          window.clearInterval(intervalId);
+    const uploadResults = await Promise.all(
+      validFiles.map(async (file) => {
+        try {
+          await uploadDocument(file).unwrap();
+          return undefined;
+        } catch (error) {
+          return `${file.name}: ${getRequestErrorMessage(error)}`;
         }
-      }, 500);
-    });
+      }),
+    );
+    const failedUploads = uploadResults.filter(
+      (result): result is string => Boolean(result),
+    );
+    if (failedUploads.length > 0) {
+      setUploadError((current) =>
+        [current, ...failedUploads].filter(Boolean).join(' '),
+      );
+    }
 
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -417,7 +460,7 @@ function DocumentsPage() {
     closeMenu();
   };
 
-  const handleRenameSave = () => {
+  const handleRenameSave = async () => {
     if (!renameDocument) {
       return;
     }
@@ -434,33 +477,44 @@ function DocumentsPage() {
       return;
     }
 
-    setDocuments((current) =>
-      current.map((document) =>
-        document.id === renameDocument.id
-          ? { ...document, name: value }
-          : document,
-      ),
-    );
-
-    setRenameDocument(null);
-    setRenameValue('');
-    setRenameError('');
+    try {
+      await renameDocumentMutation({
+        documentId: renameDocument.id,
+        name: value,
+      }).unwrap();
+      setRenameDocument(null);
+      setRenameValue('');
+      setRenameError('');
+    } catch (error) {
+      setRenameError(getRequestErrorMessage(error));
+    }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!deleteDocument) {
       return;
     }
 
-    setDocuments((current) =>
-      current.filter((document) => document.id !== deleteDocument.id),
-    );
-
-    if (detailsDocument?.id === deleteDocument.id) {
-      setDetailsDocument(null);
+    try {
+      await deleteDocumentMutation(deleteDocument.id).unwrap();
+      if (detailsDocument?.id === deleteDocument.id) {
+        setDetailsDocument(null);
+      }
+      setDeleteDocument(null);
+    } catch (error) {
+      setUploadError(getRequestErrorMessage(error));
     }
+  };
 
-    setDeleteDocument(null);
+  const handleDownload = async (document: WorkspaceDocument) => {
+    try {
+      const blob = await downloadDocumentMutation(document.id).unwrap();
+      downloadFile(blob, document.originalFilename);
+    } catch (error) {
+      setUploadError(getRequestErrorMessage(error));
+    } finally {
+      closeMenu();
+    }
   };
 
   const handleDeleteOpen = () => {
@@ -470,43 +524,6 @@ function DocumentsPage() {
 
     setDeleteDocument(selectedMenuDocument);
     closeMenu();
-  };
-
-  const handleRetry = (documentId: string) => {
-    setDocuments((current) =>
-      current.map((document) =>
-        document.id === documentId
-          ? {
-              ...document,
-              status: 'uploading',
-              progress: 0,
-              error: undefined,
-            }
-          : document,
-      ),
-    );
-
-    let progress = 0;
-
-    const intervalId = window.setInterval(() => {
-      progress = Math.min(progress + 25, 100);
-
-      setDocuments((current) =>
-        current.map((document) =>
-          document.id === documentId
-            ? {
-                ...document,
-                progress,
-                status: progress === 100 ? 'ready' : 'uploading',
-              }
-            : document,
-        ),
-      );
-
-      if (progress >= 100) {
-        window.clearInterval(intervalId);
-      }
-    }, 500);
   };
 
   return (
@@ -529,8 +546,9 @@ function DocumentsPage() {
             variant="contained"
             startIcon={<AddOutlinedIcon />}
             onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
           >
-            Upload documents
+            {isUploading ? 'Uploading…' : 'Upload documents'}
           </Button>
 
           <input
@@ -643,8 +661,9 @@ function DocumentsPage() {
           <Button
             variant="outlined"
             onClick={() => fileInputRef.current?.click()}
+            disabled={isUploading}
           >
-            Browse files
+            {isUploading ? 'Uploading…' : 'Browse files'}
           </Button>
         </Box>
 
@@ -656,6 +675,9 @@ function DocumentsPage() {
           >
             {uploadError}
           </Alert>
+        )}
+        {documentsError && (
+          <ApiErrorAlert error={documentsError} />
         )}
 
         <Box className="documents-list-section">
@@ -727,7 +749,11 @@ function DocumentsPage() {
           </Box>
 
           <Card variant="outlined" className="documents-table-card">
-            {filteredDocuments.length > 0 ? (
+            {isDocumentsLoading ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', p: 5 }}>
+                <CircularProgress />
+              </Box>
+            ) : filteredDocuments.length > 0 ? (
               <TableContainer className="documents-table-container">
                 <Table
                   size="medium"
@@ -894,17 +920,10 @@ function DocumentsPage() {
             Rename
           </MenuItem>
 
-          {selectedMenuDocument?.status === 'failed' && (
-            <MenuItem
-              onClick={() => {
-                if (selectedMenuDocument) {
-                  handleRetry(selectedMenuDocument.id);
-                }
-                closeMenu();
-              }}
-            >
-              <CloudUploadOutlinedIcon fontSize="small" sx={{ mr: 1.5 }} />
-              Retry
+          {selectedMenuDocument && (
+            <MenuItem onClick={() => void handleDownload(selectedMenuDocument)}>
+              <FileDownloadOutlinedIcon fontSize="small" sx={{ mr: 1.5 }} />
+              Download
             </MenuItem>
           )}
 

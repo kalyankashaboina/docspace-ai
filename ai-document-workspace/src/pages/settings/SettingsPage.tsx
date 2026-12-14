@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 
 import {
   Alert,
@@ -30,14 +30,15 @@ import {
   type ThemePreference,
 } from '../../store/slices/uiSlice';
 
-import {
-  setSelectedProvider,
-  setSelectedModel,
-  setProviderConfigured,
-  type AIProvider,
-} from '../../store/slices/providerSlice';
+import type { AIProvider } from '../../store/slices/providerSlice';
 
-import { mockProviders, mockModels } from '../../mocks/data/providers';
+import { mockProviders } from '../../mocks/data/providers';
+import {
+  useDeleteProviderConfigMutation,
+  useGetProviderConfigQuery,
+  useSaveProviderConfigMutation,
+} from '../../store/api/providerApi';
+import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
 
@@ -45,88 +46,99 @@ import './SettingsPage.scss';
 
 type SettingsSection = 'appearance' | 'provider' | 'about';
 
-const PROVIDER_LABELS: Record<AIProvider, string> = {
-  openai: 'OpenAI',
-  'azure-openai': 'Azure OpenAI',
-  gemini: 'Google Gemini',
-  anthropic: 'Anthropic',
-};
-
 function SettingsPage() {
   const dispatch = useAppDispatch();
 
   const themePreference = useAppSelector((state) => state.ui.themePreference);
 
-  const {
-    selectedProvider,
-    selectedModel,
-    isProviderConfigured,
-    hasSkippedSetup,
-  } = useAppSelector((state) => state.provider);
-
   const [activeSection, setActiveSection] =
     useState<SettingsSection>('appearance');
 
-  const [draftProvider, setDraftProvider] = useState<AIProvider | null>(
-    selectedProvider,
-  );
-
-  const [draftModel, setDraftModel] = useState<string | null>(selectedModel);
+  const [draftProvider, setDraftProvider] =
+    useState<AIProvider | null>('azure-openai');
+  const [draftModel, setDraftModel] = useState('');
+  const [endpoint, setEndpoint] = useState('');
+  const [apiVersion, setApiVersion] = useState('');
 
   const [apiKey, setApiKey] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [providerError, setProviderError] = useState('');
   const [providerSuccess, setProviderSuccess] = useState(false);
 
-  const availableModels = useMemo(() => {
-    if (!draftProvider) {
-      return [];
-    }
+  const {
+    data: providerConfigResponse,
+    isLoading: isProviderLoading,
+    error: providerLoadError,
+    refetch: refetchProviderConfig,
+  } = useGetProviderConfigQuery();
+  const providerConfig = providerConfigResponse?.data ?? null;
+  const [saveProviderConfig, { error: providerSaveError, isLoading: isSaving }] =
+    useSaveProviderConfigMutation();
+  const [
+    deleteProviderConfig,
+    { error: providerDeleteError, isLoading: isDeleting },
+  ] = useDeleteProviderConfigMutation();
 
-    return mockModels.filter((model) => model.provider === draftProvider);
-  }, [draftProvider]);
+  const deploymentName =
+    draftModel || providerConfig?.deployment_name || '';
+  const resourceEndpoint = endpoint || providerConfig?.endpoint || '';
+  const selectedApiVersion =
+    apiVersion || providerConfig?.api_version || '2024-10-21';
 
   const handleProviderChange = (provider: AIProvider) => {
     setDraftProvider(provider);
-
-    const firstModel = mockModels.find((model) => model.provider === provider);
-
-    setDraftModel(firstModel?.id ?? null);
     setProviderError('');
     setProviderSuccess(false);
   };
 
-  const handleSaveProvider = () => {
+  const handleSaveProvider = async () => {
     setProviderError('');
     setProviderSuccess(false);
 
-    if (!draftProvider) {
-      setProviderError('Please select an AI provider.');
+    if (draftProvider !== 'azure-openai') {
+      setProviderError('Azure OpenAI is the only provider available right now.');
       return;
     }
 
-    if (!draftModel) {
-      setProviderError('Please select a model.');
+    if (!deploymentName.trim()) {
+      setProviderError('Please enter your Azure deployment name.');
       return;
     }
 
-    if (!apiKey.trim()) {
+    if (!resourceEndpoint.trim()) {
+      setProviderError('Please enter your Azure OpenAI endpoint.');
+      return;
+    }
+
+    if (!apiKey.trim() && !providerConfig) {
       setProviderError('Please enter your API key to configure the provider.');
       return;
     }
 
-    /*
-     * UI-only configuration.
-     * The API key is deliberately not stored in Redux,
-     * localStorage, or sent to a backend.
-     */
-    dispatch(setSelectedProvider(draftProvider));
-    dispatch(setSelectedModel(draftModel));
-    dispatch(setProviderConfigured(true));
-
+    const result = await saveProviderConfig({
+      provider: 'azure-openai',
+      deployment_name: deploymentName.trim(),
+      endpoint: resourceEndpoint.trim(),
+      api_version: selectedApiVersion.trim(),
+      ...(apiKey.trim() ? { api_key: apiKey } : {}),
+    });
+    if ('error' in result) {
+      return;
+    }
     setApiKey('');
     setShowApiKey(false);
     setProviderSuccess(true);
+  };
+
+  const handleRemoveProvider = async () => {
+    const result = await deleteProviderConfig();
+    if ('error' in result) {
+      return;
+    }
+    setDraftModel('');
+    setEndpoint('');
+    setApiKey('');
+    setProviderSuccess(false);
   };
 
   const renderAppearanceSettings = () => (
@@ -238,20 +250,18 @@ function SettingsPage() {
       </Box>
 
       <Alert
-        severity={isProviderConfigured ? 'success' : 'info'}
+        severity={providerConfig ? 'success' : 'info'}
         icon={
-          isProviderConfigured ? (
+          providerConfig ? (
             <CheckCircleRoundedIcon />
           ) : (
             <InfoOutlinedIcon />
           )
         }
       >
-        {isProviderConfigured
-          ? `Your ${selectedProvider ? PROVIDER_LABELS[selectedProvider] : 'AI provider'} configuration is active in this UI session.`
-          : hasSkippedSetup
-            ? 'You skipped provider setup. Configure a provider to enable AI-powered features.'
-            : 'No AI provider has been configured yet.'}
+        {providerConfig
+          ? `Your Azure OpenAI deployment "${providerConfig.deployment_name}" is configured for chat and image document analysis.`
+          : 'No personal provider is configured. The application default will be used until you save your Azure OpenAI credentials.'}
       </Alert>
 
       <Card variant="outlined" className="settings-card">
@@ -271,9 +281,8 @@ function SettingsPage() {
                   className={`settings-provider-option ${
                     isSelected ? 'settings-provider-option--selected' : ''
                   }`}
-                  onClick={() =>
-                    handleProviderChange(provider.id as AIProvider)
-                  }
+                  onClick={() => handleProviderChange(provider.id)}
+                  disabled={provider.comingSoon}
                 >
                   <Box className="settings-provider-option__content">
                     <Typography sx={{ fontWeight: 700 }}>
@@ -283,6 +292,9 @@ function SettingsPage() {
                     <Typography variant="body2" color="text.secondary">
                       {provider.description}
                     </Typography>
+                    {provider.comingSoon && (
+                      <Chip label="Coming soon" size="small" sx={{ mt: 1 }} />
+                    )}
                   </Box>
 
                   {isSelected && (
@@ -296,42 +308,47 @@ function SettingsPage() {
           <Divider sx={{ my: 3 }} />
 
           <Stack spacing={2.5}>
-            <Box>
-              <Typography sx={{ fontWeight: 700, mb: 1 }}>Model</Typography>
+            <TextField
+              fullWidth
+              size="small"
+              label="Azure OpenAI endpoint"
+              placeholder="https://your-resource.openai.azure.com"
+              value={resourceEndpoint}
+              disabled={draftProvider !== 'azure-openai'}
+              onChange={(event) => {
+                setEndpoint(event.target.value);
+                setProviderSuccess(false);
+                setProviderError('');
+              }}
+              helperText="Use the HTTPS endpoint shown in your Azure resource."
+            />
 
-              <TextField
-                select
-                fullWidth
-                size="small"
-                label="Select AI model"
-                value={draftModel ?? ''}
-                disabled={!draftProvider}
-                onChange={(event) => {
-                  setDraftModel(event.target.value);
-                  setProviderSuccess(false);
-                  setProviderError('');
-                }}
-                helperText={
-                  draftProvider
-                    ? 'Select the model you want to use.'
-                    : 'Select a provider first.'
-                }
-              >
-                {availableModels.map((model) => (
-                  <MenuItem key={model.id} value={model.id}>
-                    <Box>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                        {model.name}
-                      </Typography>
+            <TextField
+              fullWidth
+              size="small"
+              label="Azure deployment name"
+              placeholder="your-deployment-name"
+              value={deploymentName}
+              disabled={draftProvider !== 'azure-openai'}
+              onChange={(event) => {
+                setDraftModel(event.target.value);
+                setProviderSuccess(false);
+                setProviderError('');
+              }}
+            />
 
-                      <Typography variant="caption" color="text.secondary">
-                        {model.description}
-                      </Typography>
-                    </Box>
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Box>
+            <TextField
+              fullWidth
+              size="small"
+              label="API version"
+              value={selectedApiVersion}
+              disabled={draftProvider !== 'azure-openai'}
+              onChange={(event) => {
+                setApiVersion(event.target.value);
+                setProviderSuccess(false);
+                setProviderError('');
+              }}
+            />
 
             <Box>
               <Typography sx={{ fontWeight: 700, mb: 1 }}>API key</Typography>
@@ -372,22 +389,45 @@ function SettingsPage() {
                     ),
                   },
                 }}
-                helperText="The key is used only to simulate configuration in this UI preview."
+                helperText={
+                  providerConfig
+                    ? 'Leave blank to keep the saved key. Enter a new key to replace it.'
+                    : 'The key is encrypted on the server and is never returned to the browser.'
+                }
               />
             </Box>
 
             {providerError && <Alert severity="error">{providerError}</Alert>}
-
+            {providerLoadError && (
+              <ApiErrorAlert
+                error={providerLoadError}
+                onRetry={() => {
+                  void refetchProviderConfig();
+                }}
+              />
+            )}
+            {(providerSaveError || providerDeleteError) && (
+              <ApiErrorAlert error={providerSaveError ?? providerDeleteError} />
+            )}
             {providerSuccess && (
               <Alert severity="success">
-                Provider configuration updated successfully in the UI.
+                Your Azure OpenAI configuration was saved securely.
               </Alert>
             )}
 
             <Button
               variant="contained"
               onClick={handleSaveProvider}
-              disabled={!draftProvider || !draftModel || !apiKey.trim()}
+              disabled={
+                isProviderLoading ||
+                isSaving ||
+                isDeleting ||
+                draftProvider !== 'azure-openai' ||
+                !deploymentName.trim() ||
+                !resourceEndpoint.trim() ||
+                !selectedApiVersion.trim() ||
+                (!apiKey.trim() && !providerConfig)
+              }
               sx={{
                 alignSelf: { xs: 'stretch', sm: 'flex-start' },
                 minHeight: 42,
@@ -396,19 +436,30 @@ function SettingsPage() {
             >
               Save provider configuration
             </Button>
+
+            {providerConfig && (
+              <Button
+                color="error"
+                onClick={handleRemoveProvider}
+                disabled={isSaving || isDeleting}
+                sx={{ alignSelf: { xs: 'stretch', sm: 'flex-start' } }}
+              >
+                Remove saved provider configuration
+              </Button>
+            )}
           </Stack>
         </CardContent>
       </Card>
 
-      <Alert severity="warning">
+      <Alert severity="info">
         <Typography variant="body2" sx={{ fontWeight: 700 }}>
-          Credential handling is not connected yet.
+          Credential security
         </Typography>
 
         <Typography variant="body2">
-          This is a frontend preview. API keys are not transmitted, persisted,
-          or securely stored. Real credential management will be implemented
-          during backend integration.
+          Your key is encrypted before it is stored and is never sent back to
+          this page. Only Azure OpenAI is currently available; other providers
+          are coming soon.
         </Typography>
       </Alert>
     </Stack>

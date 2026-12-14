@@ -48,7 +48,7 @@ import {
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
 
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
 
@@ -64,6 +64,7 @@ import {
 } from '../../store/api/conversationApi';
 
 import type { ChatMessage, MessageAttachment } from '../../types/message.types';
+import { useGetProviderConfigQuery } from '../../store/api/providerApi';
 import './ChatPage.scss';
 
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -472,8 +473,24 @@ function MarkdownContent({ content, onCopy }: MarkdownContentProps) {
 
 function ChatPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const routeState = location.state as
+    | { templatePrompt?: unknown }
+    | null;
+  const initialTemplatePrompt =
+    typeof routeState?.templatePrompt === 'string'
+      ? routeState.templatePrompt
+      : '';
   const activeConversationId = searchParams.get('conversationId');
   const isNewConversation = !activeConversationId;
+  const {
+    data: providerConfigResponse,
+    isLoading: isProviderConfigLoading,
+    error: providerConfigError,
+    refetch: refetchProviderConfig,
+  } = useGetProviderConfigQuery();
+  const hasProviderConfig = Boolean(providerConfigResponse?.data);
 
   const {
     data: conversationsResponse,
@@ -499,7 +516,7 @@ function ChatPage() {
 
   const [fetchConversationMessages] = useLazyGetConversationMessagesQuery();
 
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialTemplatePrompt);
 
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingAttachment[]
@@ -807,6 +824,13 @@ function ChatPage() {
 
     if (!content) return;
     if (isSending) return;
+    if (isProviderConfigLoading) return;
+    if (!hasProviderConfig) {
+      setStreamError(
+        'Configure your Azure OpenAI credentials before starting an AI chat.',
+      );
+      return;
+    }
 
     if (
       pendingAttachments.some((attachment) => attachment.status === 'uploading')
@@ -916,6 +940,10 @@ function ChatPage() {
 
       if (!response.ok) {
         let detail = `Message request failed (${response.status}).`;
+
+        if (response.status === 409) {
+          await refetchProviderConfig();
+        }
 
         try {
           const errorBody = await response.json();
@@ -1900,6 +1928,36 @@ function ChatPage() {
               </Alert>
             )}
 
+            {!hasProviderConfig &&
+              !isProviderConfigLoading &&
+              !providerConfigError && (
+                <Alert
+                  severity="warning"
+                  sx={{ mb: 1 }}
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      onClick={() => navigate('/setup/provider')}
+                    >
+                      Configure provider
+                    </Button>
+                  }
+                >
+                  Connect your Azure OpenAI credentials before sending messages.
+                  Your chats will be available after setup.
+                </Alert>
+              )}
+
+            {providerConfigError && (
+              <ApiErrorAlert
+                error={providerConfigError}
+                onRetry={() => {
+                  void refetchProviderConfig();
+                }}
+              />
+            )}
+
             {editingMessageId && (
               <Alert
                 severity="info"
@@ -2067,6 +2125,9 @@ function ChatPage() {
 
                       disabled={
                         !input.trim() ||
+                        !hasProviderConfig ||
+                        isProviderConfigLoading ||
+                        Boolean(providerConfigError) ||
                         pendingAttachments.some(
                           (attachment) => attachment.status === 'uploading',
                         ) ||

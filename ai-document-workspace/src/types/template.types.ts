@@ -5,4 +5,5 @@ export interface DocumentTemplate {
   category: string;
   thumbnail?: string;
   isFeatured: boolean;
+  prompt?: string;
 }

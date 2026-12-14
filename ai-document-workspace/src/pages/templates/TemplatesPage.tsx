@@ -35,9 +35,9 @@ import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlin
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
 
-import { mockTemplates } from '../../mocks/data/templates';
-
 import type { DocumentTemplate } from '../../types/template.types';
+import { useGetTemplatesQuery } from '../../store/api/templateApi';
+import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
 
 import './TemplatesPage.scss';
 
@@ -51,6 +51,23 @@ const CATEGORY_ICONS: Record<string, ReactNode> = {
 
 function TemplatesPage() {
   const navigate = useNavigate();
+  const {
+    data: templatesResponse,
+    isLoading,
+    error: templatesError,
+  } = useGetTemplatesQuery();
+  const templates = useMemo<DocumentTemplate[]>(
+    () =>
+      (templatesResponse?.data ?? []).map((template) => ({
+        id: template.id,
+        name: template.name,
+        description: template.description,
+        category: template.category,
+        isFeatured: template.is_featured,
+        prompt: template.prompt,
+      })),
+    [templatesResponse],
+  );
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -68,16 +85,16 @@ function TemplatesPage() {
     () => [
       'All',
       ...Array.from(
-        new Set(mockTemplates.map((template) => template.category)),
+        new Set(templates.map((template) => template.category)),
       ),
     ],
-    [],
+    [templates],
   );
 
   const filteredTemplates = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
 
-    return mockTemplates.filter((template) => {
+    return templates.filter((template) => {
       const matchesCategory =
         selectedCategory === 'All' || template.category === selectedCategory;
 
@@ -89,7 +106,7 @@ function TemplatesPage() {
 
       return matchesCategory && matchesSearch;
     });
-  }, [search, selectedCategory]);
+  }, [templates, search, selectedCategory]);
 
   const featuredTemplates = useMemo(
     () => filteredTemplates.filter((template) => template.isFeatured),
@@ -110,7 +127,12 @@ function TemplatesPage() {
   const handleContinueToChat = () => {
     setSnackbarOpen(false);
     setSelectedForUse(null);
-    navigate('/chat');
+    navigate('/chat', {
+      state: {
+        templatePrompt: selectedForUse?.prompt,
+        templateName: selectedForUse?.name,
+      },
+    });
   };
 
   const renderTemplateCard = (template: DocumentTemplate) => {
@@ -252,6 +274,12 @@ function TemplatesPage() {
               documentation, and more.
             </Typography>
           </Box>
+
+          {templatesError && <ApiErrorAlert error={templatesError} />}
+
+          {isLoading && (
+            <Typography color="text.secondary">Loading templates…</Typography>
+          )}
 
           <Box className="templates-intro__decoration">
             <Box className="templates-intro__decoration-icon">

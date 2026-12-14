@@ -13,4 +13,5 @@ export interface ProviderOption {
   name: string;
   description: string;
   logo?: string;
+  comingSoon?: boolean;
 }

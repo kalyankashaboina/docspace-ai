@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import {
@@ -7,9 +7,9 @@ import {
   Button,
   Card,
   CardActionArea,
+  Chip,
   IconButton,
   InputAdornment,
-  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -30,14 +30,9 @@ import {
   type AIProvider,
 } from '../../store/slices/providerSlice';
 
-import { mockProviders, mockModels } from '../../mocks/data/providers';
-
-const PROVIDER_LABELS: Record<AIProvider, string> = {
-  openai: 'OpenAI',
-  'azure-openai': 'Azure OpenAI',
-  gemini: 'Google Gemini',
-  anthropic: 'Anthropic',
-};
+import { mockProviders } from '../../mocks/data/providers';
+import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
+import { useSaveProviderConfigMutation } from '../../store/api/providerApi';
 
 function ProviderSetupPage() {
   const dispatch = useAppDispatch();
@@ -47,18 +42,13 @@ function ProviderSetupPage() {
     (state) => state.provider,
   );
 
+  const [endpoint, setEndpoint] = useState('');
+  const [apiVersion, setApiVersion] = useState('2024-10-21');
   const [apiKey, setApiKey] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [error, setError] = useState('');
-
-  // Get models belonging to the selected provider.
-  const availableModels = useMemo(() => {
-    if (!selectedProvider) {
-      return [];
-    }
-
-    return mockModels.filter((model) => model.provider === selectedProvider);
-  }, [selectedProvider]);
+  const [saveProviderConfig, { error: requestError, isLoading }] =
+    useSaveProviderConfigMutation();
 
   // Provider selection.
   const handleProviderSelect = (provider: AIProvider) => {
@@ -69,37 +59,40 @@ function ProviderSetupPage() {
     setError('');
   };
 
-  // Model selection.
-  const handleModelChange = (modelId: string) => {
-    dispatch(setSelectedModel(modelId));
+  const handleConfigure = async () => {
     setError('');
-  };
-
-  // Mock provider configuration.
-  const handleConfigure = () => {
-    if (!selectedProvider) {
-      setError('Please select an AI provider.');
+    if (selectedProvider !== 'azure-openai') {
+      setError('Azure OpenAI is the only provider available right now.');
       return;
     }
-
-    if (!selectedModel) {
-      setError('Please select a model.');
+    if (!selectedModel?.trim()) {
+      setError('Please enter your Azure deployment name.');
       return;
     }
-
+    if (!endpoint.trim()) {
+      setError('Please enter your Azure OpenAI endpoint.');
+      return;
+    }
     if (!apiKey.trim()) {
       setError('Please enter your API key.');
       return;
     }
 
-    /*
-     * UI-only simulation.
-     *
-     * The API key is not sent to a backend,
-     * stored in Redux, or persisted anywhere.
-     */
-    dispatch(setProviderConfigured(true));
+    const result = await saveProviderConfig({
+      provider: 'azure-openai',
+      deployment_name: selectedModel.trim(),
+      endpoint: endpoint.trim(),
+      api_version: apiVersion.trim(),
+      api_key: apiKey,
+    });
+    if ('error' in result) {
+      return;
+    }
 
+    dispatch(setSelectedProvider('azure-openai'));
+    dispatch(setSelectedModel(selectedModel.trim()));
+    dispatch(setProviderConfigured(true));
+    setApiKey('');
     navigate('/chat', { replace: true });
   };
 
@@ -254,8 +247,10 @@ function ProviderSetupPage() {
                   >
                     <CardActionArea
                       onClick={() =>
-                        handleProviderSelect(provider.id as AIProvider)
+                        !provider.comingSoon &&
+                        handleProviderSelect(provider.id)
                       }
+                      disabled={provider.comingSoon}
                       sx={{
                         p: 2,
                         minHeight: 104,
@@ -284,6 +279,13 @@ function ProviderSetupPage() {
                           >
                             {provider.description}
                           </Typography>
+                          {provider.comingSoon && (
+                            <Chip
+                              label="Coming soon"
+                              size="small"
+                              sx={{ mt: 1 }}
+                            />
+                          )}
                         </Box>
 
                         {isSelected && (
@@ -302,43 +304,42 @@ function ProviderSetupPage() {
 
           {/* Model selection */}
           <Box>
-            <Typography
-              sx={{
-                fontWeight: 700,
-                mb: 1.5,
-              }}
-            >
-              2. Select a model
+            <Typography sx={{ fontWeight: 700, mb: 1.5 }}>
+              2. Enter your Azure resource details
             </Typography>
 
-            <TextField
-              select
-              fullWidth
-              size="medium"
-              label="AI model"
-              value={selectedModel ?? ''}
-              disabled={!selectedProvider}
-              onChange={(event) => handleModelChange(event.target.value)}
-              helperText={
-                selectedProvider
-                  ? 'Choose the model you want DocSpace to use.'
-                  : 'Choose a provider first.'
-              }
-            >
-              {availableModels.map((model) => (
-                <MenuItem key={model.id} value={model.id}>
-                  <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {model.name}
-                    </Typography>
-
-                    <Typography variant="caption" color="text.secondary">
-                      {model.description}
-                    </Typography>
-                  </Box>
-                </MenuItem>
-              ))}
-            </TextField>
+            <Stack spacing={2}>
+              <TextField
+                fullWidth
+                label="Azure OpenAI endpoint"
+                placeholder="https://your-resource.openai.azure.com"
+                value={endpoint}
+                onChange={(event) => setEndpoint(event.target.value)}
+                disabled={selectedProvider !== 'azure-openai'}
+                autoComplete="url"
+                helperText="Use the HTTPS endpoint shown in your Azure OpenAI resource."
+              />
+              <TextField
+                fullWidth
+                label="Azure deployment name"
+                placeholder="your-deployment-name"
+                value={selectedModel ?? ''}
+                onChange={(event) =>
+                  dispatch(setSelectedModel(event.target.value))
+                }
+                disabled={selectedProvider !== 'azure-openai'}
+                autoComplete="off"
+                helperText="Enter the exact deployment name configured in Azure."
+              />
+              <TextField
+                fullWidth
+                label="API version"
+                value={apiVersion}
+                onChange={(event) => setApiVersion(event.target.value)}
+                disabled={selectedProvider !== 'azure-openai'}
+                autoComplete="off"
+              />
+            </Stack>
           </Box>
 
           {/* API key */}
@@ -385,16 +386,13 @@ function ProviderSetupPage() {
                   ),
                 },
               }}
-              helperText={
-                selectedProvider
-                  ? `Use an API key from ${PROVIDER_LABELS[selectedProvider]}.`
-                  : 'Choose a provider first.'
-              }
+              helperText="The key is encrypted on the server and is never returned to the browser."
             />
           </Box>
 
           {/* Validation error */}
           {error && <Alert severity="error">{error}</Alert>}
+          {requestError && <ApiErrorAlert error={requestError} />}
 
           {/* Configure button */}
           <Button
@@ -402,7 +400,14 @@ function ProviderSetupPage() {
             size="large"
             fullWidth
             onClick={handleConfigure}
-            disabled={!selectedProvider || !selectedModel || !apiKey.trim()}
+            disabled={
+              selectedProvider !== 'azure-openai' ||
+              !selectedModel?.trim() ||
+              !endpoint.trim() ||
+              !apiVersion.trim() ||
+              !apiKey.trim() ||
+              isLoading
+            }
             sx={{
               minHeight: 48,
               borderRadius: 2,
@@ -422,7 +427,8 @@ function ProviderSetupPage() {
               textAlign: 'center',
             }}
           >
-            Your credentials are not transmitted or saved in this UI preview.
+            Your key is sent to DocSpace over HTTPS, encrypted before database
+            storage, and used only for your Azure OpenAI requests.
           </Typography>
         </Stack>
       </Box>

@@ -4,6 +4,7 @@ export interface CurrentUser {
   id: string;
   name: string;
   email: string;
+  has_byok: boolean;
   avatar?: string;
 }
 

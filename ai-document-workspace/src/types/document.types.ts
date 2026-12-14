@@ -6,7 +6,8 @@ export type DocumentStatus =
   | 'embedding'
   | 'indexing'
   | 'ready'
-  | 'failed';
+  | 'failed'
+  | 'archived';
 
 export interface WorkspaceDocument {
   id: string;
