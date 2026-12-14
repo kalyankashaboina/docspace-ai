@@ -10,6 +10,7 @@ from app.models.message import Message
 from app.models.user import User
 from app.rag.service import RAGService
 from app.repositories.conversation import ConversationRepository
+from app.repositories.document import DocumentRepository
 from app.repositories.message import MessageRepository
 from app.schemas.message import MessageCreate
 
@@ -24,6 +25,7 @@ class MessageService:
     ):
         self.message_repo = message_repo
         self.conversation_repo = conversation_repo
+        self.document_repo = DocumentRepository()
         self._rag_service = RAGService()
 
     async def create_message(
@@ -86,19 +88,21 @@ class MessageService:
             return
 
         try:
-            # user_message_data = MessageCreate(
-            #     content=question,
-            # )
+            document_ids = await self.document_repo.get_active_ids(
+                db=db,
+                user_id=current_user.id,
+            )
 
-            # user_message = await self.message_repo.create_message(
-            #     db=db,
-            #     conversation_id=conversation_id,
-            #     message_data=user_message_data,
-            # )
+            await self.message_repo.create_message(
+                db=db,
+                conversation_id=conversation_id,
+                message_data=MessageCreate(content=question),
+            )
 
             answer_stream = await self._rag_service.stream_answer(
                 question,
                 user_id=str(current_user.id),
+                document_ids=document_ids,
             )
 
             response_parts: list[str] = []
@@ -119,11 +123,11 @@ class MessageService:
             if not response_text:
                 raise ValueError("The RAG service returned an empty answer.")
 
-            # assistant_message = await self.message_repo.create_assistant_message(
-            #     db=db,
-            #     conversation_id=conversation_id,
-            #     content=response_text,
-            # )
+            await self.message_repo.create_assistant_message(
+                db=db,
+                conversation_id=conversation_id,
+                content=response_text,
+            )
 
             sources = [
                 source.model_dump(mode="json") for source in answer_stream.sources

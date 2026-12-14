@@ -231,9 +231,11 @@ class ChromaVectorStore:
 
             retrieved_chunks.append(
                 RetrievedChunk(
-                    chunk_id=chunk_id,
-                    content=content,
-                    metadata=metadata,
+                    chunk=DocumentChunk(
+                        id=chunk_id,
+                        content=content,
+                        metadata=metadata,
+                    ),
                     score=score,
                     rank=rank,
                     retrieval_method="vector",

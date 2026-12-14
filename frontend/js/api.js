@@ -202,6 +202,27 @@ export const api = {
         );
     },
 
+    getMessages(
+        conversationId,
+    ) {
+
+        return request(
+            `/conversations/${conversationId}/messages/`,
+        );
+    },
+
+    deleteConversation(
+        conversationId,
+    ) {
+
+        return request(
+            `/conversations/${conversationId}`,
+            {
+                method: "DELETE",
+            },
+        );
+    },
+
 
     // ========================================================
     // MESSAGE STREAM

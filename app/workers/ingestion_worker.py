@@ -126,6 +126,7 @@ class IngestionWorker:
                         "mime_type": document.mime_type,
                         "document_id": str(document.id),
                         "document_version": document.version,
+                        "user_id": str(document.user_id),
                     }
                     skip_reason = ""
 
@@ -151,6 +152,7 @@ class IngestionWorker:
             metadata = {
                 "document_id": document_data["document_id"],
                 "document_version": document_data["document_version"],
+                "user_id": document_data["user_id"],
             }
 
             # Set the initial stage in a short transaction.

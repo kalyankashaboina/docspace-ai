@@ -21,6 +21,7 @@ class RAGService:
         *,
         user_id: str,
         document_id: str | None = None,
+        document_ids: list[str] | None = None,
         top_k: int = 5,
     ) -> RAGAnswer:
         question = _validate(
@@ -33,6 +34,7 @@ class RAGService:
             question=question,
             user_id=user_id,
             document_id=document_id,
+            document_ids=document_ids,
             top_k=top_k,
         )
 
@@ -60,7 +62,7 @@ class RAGService:
         question: str,
         *,
         user_id: str,
-        document_id: str | None = None,
+        document_ids: list[str] | None = None,
         top_k: int = 5,
     ) -> RAGAnswerStream:
         question = _validate(
@@ -72,7 +74,7 @@ class RAGService:
         chunks = await retrieve(
             question=question,
             user_id=user_id,
-            document_id=document_id,
+            document_ids=document_ids,
             top_k=top_k,
         )
 

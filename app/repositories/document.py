@@ -69,6 +69,22 @@ class DocumentRepository:
 
         return list(result.scalars().all())
 
+    async def get_active_ids(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: UUID,
+    ) -> list[UUID]:
+        """Get IDs of all active documents for a user."""
+        statement = select(Document.id).where(
+            Document.user_id == user_id,
+            Document.status == DocumentStatus.ACTIVE,
+        )
+
+        result = await db.execute(statement)
+        res=list(result.scalars().all())
+        return res
+
     async def get_by_content_hash(
         self,
         db: AsyncSession,

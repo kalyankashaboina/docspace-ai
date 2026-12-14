@@ -24,6 +24,18 @@ export function setConversations(conversations) {
     state.conversations = conversations;
 }
 
+export function removeConversation(conversationId) {
+    state.conversations = state.conversations.filter(
+        (conversation) => conversation.id !== conversationId,
+    );
+
+    delete state.messages[conversationId];
+
+    if (state.currentConversationId === conversationId) {
+        state.currentConversationId = null;
+    }
+}
+
 export function setCurrentConversation(id) {
     state.currentConversationId = id;
 }

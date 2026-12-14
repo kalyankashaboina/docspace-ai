@@ -7,6 +7,7 @@ import {
 
 import {
     loadConversations,
+    startNewConversation,
 } from "./conversations.js";
 
 
@@ -243,6 +244,11 @@ function registerApplicationEvents() {
     elements.logoutButton.addEventListener(
         "click",
         logout,
+    );
+
+    document.getElementById("new-chat-button").addEventListener(
+        "click",
+        startNewConversation,
     );
 }
 
