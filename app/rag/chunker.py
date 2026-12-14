@@ -39,8 +39,8 @@ def chunk_documents(
 
     for document in documents:
         logger.debug(
-            "Processing page with metadata: %s",
-            document.metadata,
+            "Processing document with metadata fields: %s",
+            sorted(document.metadata),
         )
 
         # Skip pages that contain no readable text.
@@ -72,8 +72,6 @@ def chunk_documents(
     # Yield any remaining chunks.
     if batch:
         yield batch
-
-
 
 
 def test_chunk_documents() -> None:

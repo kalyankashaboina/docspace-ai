@@ -41,3 +41,4 @@ langchain-openai
 
 openpyxl
 python-docx
+pillow

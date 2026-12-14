@@ -1,4 +1,5 @@
 import asyncio
+import math
 from functools import lru_cache
 from typing import Any
 
@@ -56,11 +57,10 @@ class ChromaVectorStore:
     ) -> list[RetrievedChunk]:
         """Search for the most similar document chunks."""
 
-        if top_k < 1:
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
             raise ValueError("top_k must be greater than zero")
 
-        if not embedding:
-            raise ValueError("Embedding cannot be empty")
+        self._check_embedding(embedding)
 
         search_options: dict[str, Any] = {
             "query_embeddings": [embedding],
@@ -158,9 +158,25 @@ class ChromaVectorStore:
             if not chunk.content or not chunk.content.strip():
                 raise ValueError(f"Chunk content cannot be empty: {chunk.id}")
 
+        embedding_size: int | None = None
         for embedding in embeddings:
-            if not embedding:
-                raise ValueError("Embedding cannot be empty")
+            ChromaVectorStore._check_embedding(embedding)
+            if embedding_size is None:
+                embedding_size = len(embedding)
+            elif len(embedding) != embedding_size:
+                raise ValueError("Embeddings must have matching dimensions")
+
+    @staticmethod
+    def _check_embedding(embedding: list[float]) -> None:
+        if not embedding:
+            raise ValueError("Embedding cannot be empty")
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            for value in embedding
+        ):
+            raise ValueError("Embedding values must be finite numbers")
 
     @staticmethod
     def _check_document_id(document_id: str) -> None:
@@ -173,7 +189,7 @@ class ChromaVectorStore:
     def _check_version(version: int) -> None:
         """Validate the document version."""
 
-        if version < 1:
+        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
             raise ValueError("version must be greater than zero")
 
     @staticmethod
@@ -187,6 +203,9 @@ class ChromaVectorStore:
         for key, value in metadata.items():
             if value is None:
                 continue
+
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError(f"Metadata value for {key} must be a finite number.")
 
             if isinstance(value, (str, int, float, bool)):
                 clean_metadata[key] = value
@@ -214,20 +233,54 @@ class ChromaVectorStore:
     ) -> list[RetrievedChunk]:
         """Convert ChromaDB search results into retrieved chunks."""
 
-        ids = (results.get("ids") or [[]])[0]
-        contents = (results.get("documents") or [[]])[0]
-        metadatas = (results.get("metadatas") or [[]])[0]
-        distances = (results.get("distances") or [[]])[0]
+        ids_batches = results.get("ids")
+        if not isinstance(ids_batches, list) or not ids_batches:
+            raise ValueError("Chroma search results are missing chunk IDs.")
+
+        ids = ids_batches[0]
+        if not isinstance(ids, list):
+            raise ValueError("Chroma search returned malformed chunk IDs.")
+        if not ids:
+            return []
+
+        result_fields: dict[str, list[Any]] = {}
+        for field in ("documents", "metadatas", "distances"):
+            batches = results.get(field)
+            if (
+                not isinstance(batches, list)
+                or not batches
+                or not isinstance(batches[0], list)
+                or len(batches[0]) != len(ids)
+            ):
+                raise ValueError(f"Chroma search returned incomplete {field} results.")
+            result_fields[field] = batches[0]
+
+        contents = result_fields["documents"]
+        metadatas = result_fields["metadatas"]
+        distances = result_fields["distances"]
 
         retrieved_chunks: list[RetrievedChunk] = []
 
         for rank, chunk_id in enumerate(ids, start=1):
             content = contents[rank - 1]
-            metadata = metadatas[rank - 1] or {}
+            metadata = metadatas[rank - 1]
+            distance = distances[rank - 1]
+            if not isinstance(chunk_id, str) or not chunk_id:
+                raise ValueError("Chroma search returned an invalid chunk ID.")
+            if not isinstance(content, str):
+                raise ValueError(f"Chroma returned invalid content for {chunk_id}.")
+            if metadata is None:
+                metadata = {}
+            if not isinstance(metadata, dict):
+                raise ValueError(f"Chroma returned invalid metadata for {chunk_id}.")
+            if (
+                isinstance(distance, bool)
+                or not isinstance(distance, (int, float))
+                or not math.isfinite(distance)
+            ):
+                raise ValueError(f"Chroma returned an invalid distance for {chunk_id}.")
 
-            distance = distances[rank - 1] if rank - 1 < len(distances) else None
-
-            score = 1 / (1 + max(distance, 0)) if distance is not None else 0.0
+            score = 1 / (1 + max(distance, 0))
 
             retrieved_chunks.append(
                 RetrievedChunk(

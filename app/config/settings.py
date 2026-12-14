@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     azure_openai_endpoint: str
     azure_openai_api_key: str
     azure_openai_deployment: str
+    azure_openai_vision_deployment: str | None = None
     azure_openai_api_version: str
 
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

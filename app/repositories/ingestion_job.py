@@ -135,19 +135,6 @@ class IngestionJobRepository:
 
         return result.unique().scalar_one_or_none()
 
-    async def update_stage(
-        self,
-        db: AsyncSession,
-        *,
-        job: IngestionJob,
-        stage: IngestionStage,
-    ) -> None:
-        """Update the current ingestion stage."""
-
-        job.stage = stage
-
-        await db.flush()
-
     async def update_progress(
         self,
         db: AsyncSession,
@@ -155,15 +142,20 @@ class IngestionJobRepository:
         job: IngestionJob,
         processed_chunks: int,
         indexed_chunks: int,
+        last_completed_batch: int,
+        stage: IngestionStage,
         total_pages: int | None = None,
         processed_pages: int = 0,
     ) -> None:
-        """Save chunk and page processing progress."""
+        """Save one successfully indexed batch and its progress checkpoint."""
 
         job.processed_chunks = processed_chunks
         job.indexed_chunks = indexed_chunks
+        job.last_completed_batch = last_completed_batch
+        job.stage = stage
         job.total_pages = total_pages
         job.processed_pages = processed_pages
+        job.updated_at = datetime.now(timezone.utc)
 
         await db.flush()
 
@@ -195,11 +187,12 @@ class IngestionJobRepository:
         *,
         job: IngestionJob,
         error_message: str,
+        stage: IngestionStage,
     ) -> None:
         """Mark an ingestion job as failed."""
 
         job.status = IngestionJobStatus.FAILED
-        job.stage = IngestionStage.FAILED
+        job.stage = stage
         job.error_message = (error_message.strip() or "Unknown ingestion error")[:10000]
         job.completed_at = datetime.now(timezone.utc)
         job.retry_count += 1

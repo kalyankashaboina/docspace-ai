@@ -38,21 +38,6 @@ services:
       - chroma_data:/data
 
 
-  chromadb-admin:
-    image: neetpalsingh/chromadb-admin:latest
-    container_name: ai_chatbot_chromadb_admin
-    restart: unless-stopped
-
-    ports:
-      - "8090:3434"
-
-    environment:
-      CHROMADB_URL: http://chromadb:8000
-      VITE_CHROMADB_URL: http://chromadb:8000
-
-    depends_on:
-      chromadb:
-        condition: service_started
 
 
   pgadmin:
@@ -103,6 +88,19 @@ services:
       chromadb:
         condition: service_started
 
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=3)"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
     command:
       [
         "sh",
@@ -137,6 +135,9 @@ services:
 
       chromadb:
         condition: service_started
+
+      app:
+        condition: service_healthy
 
     command:
       [

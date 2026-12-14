@@ -1,7 +1,8 @@
+
 from collections.abc import Iterator
 from pathlib import Path
 
-import fitz
+import pymupdf
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 
@@ -59,7 +60,7 @@ class PDFLoader(BaseLoader):
         """Return the total number of pages without extracting page text."""
         path = self._validate_source(source)
 
-        with fitz.open(path) as pdf:
+        with pymupdf.open(path) as pdf:
             return pdf.page_count
 
     @staticmethod

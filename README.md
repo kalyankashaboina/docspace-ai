@@ -11,7 +11,7 @@ A full-stack AI chatbot application with:
 * Vanilla JavaScript frontend
 * Docker Compose development environment
 * pgAdmin for PostgreSQL administration
-* ChromaDB UI for vector-store inspection
+* Jupyter notebook for ChromaDB inspection
 
 This README is the **project-level developer onboarding and runbook**.
 
@@ -77,7 +77,6 @@ Both processes are managed independently by Docker Compose.
 | Frontend         | Web application                 |       3000 |
 | PostgreSQL       | Application database            |       5432 |
 | ChromaDB         | Vector database                 |       8001 |
-| ChromaDB UI      | Chroma development/debug UI     |       8090 |
 | pgAdmin          | PostgreSQL development/debug UI |       5050 |
 | Ingestion Worker | Background document processing  |          — |
 
@@ -88,52 +87,21 @@ Both processes are managed independently by Docker Compose.
 The project is organized roughly as follows:
 
 ```text
-AI_chatbot/
-│
+AI_training_L1_Batch_01/
 ├── app/
-│   │
-│   ├── api/
-│   │   └── routers/
-│   │
-│   ├── core/
-│   │
-│   ├── db/
-│   │
-│   ├── models/
-│   │
-│   ├── repositories/
-│   │
-│   ├── schemas/
-│   │
-│   ├── services/
-│   │
-│   ├── rag/
-│   │   ├── azure_openai.py
-│   │   ├── chroma.py
-│   │   ├── chunker.py
-│   │   ├── embedder.py
-│   │   ├── ingestion_pipeline.py
-│   │   ├── service.py
-│   │   ├── loaders/
-│   │   ├── models/
-│   │   └── README.md
-│   │
-│   └── workers/
-│       └── ingestion_worker.py
-│
-├── alembic/
-│
-├── frontend/
-│
-├── tests/
-│
-├── main.py
-├── worker.py
+│   ├── auth/, config/, dependencies/, exceptions/, middleware/
+│   ├── models/, repositories/, routers/, schemas/, services/
+│   ├── rag/       loaders, ingestion, retrieval, and RAG guide
+│   ├── workers/   ingestion worker
+│   └── notebooks/chromainspector.ipynb
+├── alembic/       database migrations
+├── frontend/      browser UI
+├── uploads/       local uploaded files (git-ignored)
+├── main.py        API entry point
+├── worker.py      worker entry point
+├── compose.yaml   local services
 ├── Dockerfile
-├── docker-compose.yml
-├── requirements.txt
-├── .env
-├── .env.example
+├── pyproject.toml / requirements.txt / uv.lock
 └── README.md
 ```
 
@@ -169,7 +137,7 @@ git clone <repository-url>
 Move into the project directory:
 
 ```bash
-cd AI_chatbot
+cd AI_training_L1_Batch_01
 ```
 
 If the repository uses a different directory name, use the actual cloned directory.
@@ -199,21 +167,28 @@ ENVIRONMENT=development
 
 DATABASE_TYPE=postgresql
 DATABASE_NAME=ai_chatbot
-DATABASE_URL=postgresql://postgres:postgres@db:5432/ai_chatbot
+DATABASE_URL=postgresql+asyncpg://<user>:<password>@db:5432
 
 POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
+POSTGRES_PASSWORD=<your-local-password>
 
 AZURE_OPENAI_API_KEY=<your-api-key>
 AZURE_OPENAI_ENDPOINT=<your-endpoint>
 AZURE_OPENAI_API_VERSION=<your-api-version>
 AZURE_OPENAI_DEPLOYMENT=<your-deployment>
+# Optional; defaults to AZURE_OPENAI_DEPLOYMENT and must support vision
+AZURE_OPENAI_VISION_DEPLOYMENT=<your-vision-deployment>
 
 CHROMA_HOST=chromadb
 CHROMA_PORT=8000
 ```
 
-Use the project's actual `.env.example` as the source of truth for the complete list of required variables.
+The application appends `DATABASE_NAME` to `DATABASE_URL`. See `.env.example`
+for the complete configuration, including OAuth, cookies, SMTP, and the optional
+vision deployment. When the optional vision deployment is unset, image ingestion
+uses `AZURE_OPENAI_DEPLOYMENT`, which must support image inputs.
+The value in `.env.example` is a placeholder: replace it with a real deployment
+or remove the variable to use the regular Azure deployment.
 
 Do not commit `.env` to Git.
 
@@ -244,13 +219,13 @@ to communicate with other containers.
 For example:
 
 ```env
-DATABASE_URL=postgresql://postgres:postgres@db:5432/ai_chatbot
+DATABASE_URL=postgresql+asyncpg://<user>:<password>@db:5432
 ```
 
 not:
 
 ```env
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ai_chatbot
+DATABASE_URL=postgresql+asyncpg://<user>:<password>@localhost:5432
 ```
 
 Similarly:
@@ -291,7 +266,6 @@ The Compose stack includes:
 ```text
 db
 chromadb
-chromadb-ui
 pgadmin
 app
 worker
@@ -333,10 +307,10 @@ The FastAPI backend runs in the `app` container.
 Container command:
 
 ```text
-alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+alembic upgrade head && python -Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5678 -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-The API is available at:
+Compose applies pending migrations before starting the API. It is available at:
 
 ```text
 http://localhost:8000
@@ -373,6 +347,9 @@ curl http://localhost:8000/health
 ```
 
 A successful response indicates that the API process is running.
+The endpoint also checks PostgreSQL and returns `status: "ok"` only when the
+database is reachable. Compose's container healthcheck separately probes
+`/docs` before allowing the worker to start.
 
 ---
 
@@ -435,7 +412,7 @@ Example:
 
 ```env
 POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
+POSTGRES_PASSWORD=<your-local-password>
 DATABASE_NAME=ai_chatbot
 ```
 
@@ -515,11 +492,10 @@ The worker is defined in Docker Compose as:
 
 ```yaml
 worker:
-  ...
   command:
     [
-      "python",
-      "worker.py"
+      "python", "-Xfrozen_modules=off", "-m", "debugpy",
+      "--listen", "0.0.0.0:5679", "worker.py"
     ]
 ```
 
@@ -554,6 +530,20 @@ Vector Database
 ```
 
 The API does not perform the long-running ingestion process itself.
+
+The worker waits for PostgreSQL and the API container's healthcheck before
+starting. It polls and claims jobs from PostgreSQL; jobs are not passed directly
+to it over HTTP.
+
+### Ingestion progress writes
+
+The worker tracks stage changes in memory while a batch is running. It updates
+the database when it claims a job, after each batch has successfully completed
+embedding and Chroma indexing, and when the job finishes or fails. A successful
+batch checkpoint stores the last completed batch, progress counters, stage,
+and `updated_at`. Failure records the failing stage and error details while
+preserving the last successful checkpoint. Intermediate stage changes do not
+each cause a database write.
 
 ---
 
@@ -756,23 +746,27 @@ chroma_data
 
 ---
 
-# 26. ChromaDB UI
+# 26. Inspecting ChromaDB
 
-The project includes a ChromaDB UI for local development and debugging.
-
-Open:
+The current Compose file does not start a ChromaDB web UI. For local
+development and debugging, use the notebook:
 
 ```text
-http://localhost:8090
+app/notebooks/chromainspector.ipynb
 ```
 
-The UI connects to:
+It connects from the host to:
+```text
+http://localhost:8001
+```
+
+The backend and worker connect from inside Compose to:
 
 ```text
 http://chromadb:8000
 ```
 
-This UI is intended for development/debugging rather than application functionality.
+The notebook is a debugging aid, not part of the application UI.
 
 ---
 
@@ -863,6 +857,10 @@ RAG Service
        Azure OpenAI
 ```
 
+Current loaders support PDF, DOCX, XLSX, text/Markdown/CSV/log files, images,
+and HTTP(S) URLs. Images are described/transcribed through Azure OpenAI vision
+before chunking; see the RAG guide for accepted formats and size/frame limits.
+
 For implementation details, component responsibilities, chunking, embeddings, retrieval, streaming, loaders, metadata, and vector-store behavior, use:
 
 ```text
@@ -913,7 +911,7 @@ app/rag/README.md
 API routes are located under:
 
 ```text
-app/api/
+app/routers/
 ```
 
 Keep API responsibilities focused on:
@@ -982,10 +980,14 @@ PROCESSING
    │
    ├── COMPLETED
    │
-   └── FAILED
+   ├── FAILED
+   │
+   └── SKIPPED
 ```
 
 The worker claims queued jobs and processes them independently of the API process.
+Jobs can be skipped when the source document is missing or its version changes
+before processing begins.
 
 Stale processing jobs can be recovered by the worker.
 
@@ -1151,20 +1153,16 @@ http://localhost:8000/health
 http://localhost:8000/docs
 http://localhost:3000
 http://localhost:5050
-http://localhost:8090
 ```
+
+For vector inspection, open `app/notebooks/chromainspector.ipynb` and connect
+to `localhost:8001`.
 
 ## Step 5 — Develop
 
-Modify application code normally.
-
-The API container uses:
-
-```text
---reload
-```
-
-so FastAPI development changes are automatically reloaded.
+Modify application code normally. The source tree is mounted into the
+containers, but the Compose Uvicorn command does not enable `--reload`; restart
+the API service after Python changes when they are not picked up.
 
 ## Step 6 — Check worker
 
@@ -1482,9 +1480,11 @@ After startup, the main development URLs are:
 | ReDoc       | http://localhost:8000/redoc  |
 | Health      | http://localhost:8000/health |
 | ChromaDB    | http://localhost:8001        |
-| ChromaDB UI | http://localhost:8090        |
 | pgAdmin     | http://localhost:5050        |
 | PostgreSQL  | localhost:5432               |
+
+For Chroma inspection, open `app/notebooks/chromainspector.ipynb`; there is no
+Chroma web UI service in the current `compose.yaml`.
 
 ---
 
@@ -1500,9 +1500,6 @@ docker compose
 │
 ├── chromadb
 │   └── Vector database
-│
-├── chromadb-ui
-│   └── Chroma development UI
 │
 ├── pgadmin
 │   └── PostgreSQL development UI
@@ -1643,7 +1640,7 @@ If you are joining the project for the first time:
 
 ```bash
 git clone <repository-url>
-cd AI_chatbot
+cd AI_training_L1_Batch_01
 ```
 
 ### 2. Create environment file
@@ -1687,8 +1684,8 @@ http://localhost:8000/docs
 pgAdmin:
 http://localhost:5050
 
-ChromaDB UI:
-http://localhost:8090
+Chroma inspector:
+app/notebooks/chromainspector.ipynb
 ```
 
 ### 7. Check worker
@@ -1724,7 +1721,7 @@ alembic/
 For backend API implementation:
 
 ```text
-app/api/
+app/routers/
 ```
 
 For database persistence:
@@ -1859,10 +1856,10 @@ After getting the project running:
    http://localhost:5050
    ```
 
-6. Inspect vector data using ChromaDB UI:
+6. Inspect vector data using the Chroma inspector notebook:
 
    ```text
-   http://localhost:8090
+   app/notebooks/chromainspector.ipynb
    ```
 
 7. Ask a question through the application.

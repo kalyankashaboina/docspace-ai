@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import asyncio
@@ -16,10 +15,25 @@ logger = get_logger(__name__)
 @lru_cache(maxsize=1)
 def get_llm() -> AzureChatOpenAI:
     """Create and cache the Azure OpenAI client."""
+    return _create_llm(settings.azure_openai_deployment)
+
+
+@lru_cache(maxsize=1)
+def get_vision_llm() -> AzureChatOpenAI:
+    """Create and cache the Azure OpenAI vision client."""
+    deployment = (
+        settings.azure_openai_vision_deployment or settings.azure_openai_deployment
+    )
+    if deployment == settings.azure_openai_deployment:
+        return get_llm()
+    return _create_llm(deployment)
+
+
+def _create_llm(deployment: str) -> AzureChatOpenAI:
     return AzureChatOpenAI(
         azure_endpoint=settings.azure_openai_endpoint,
         api_key=SecretStr(settings.azure_openai_api_key),
-        azure_deployment=settings.azure_openai_deployment,
+        azure_deployment=deployment,
         api_version=settings.azure_openai_api_version,
         timeout=30.0,
         max_retries=2,
@@ -34,9 +48,7 @@ async def test_llm() -> None:
     try:
         llm = get_llm()
 
-        response = await llm.ainvoke(
-            "Reply with exactly: LLM test successful"
-        )
+        response = await llm.ainvoke("Reply with exactly: LLM test successful")
 
         logger.info("LLM response: %s", response.content)
         logger.info("Azure OpenAI LLM test completed successfully.")

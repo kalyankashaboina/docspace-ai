@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
+from uuid import UUID
 
 from langchain_core.output_parsers import StrOutputParser
 
@@ -20,8 +23,8 @@ class RAGService:
         question: str,
         *,
         user_id: str,
-        document_id: str | None = None,
-        document_ids: list[str] | None = None,
+        document_id: str | UUID | None = None,
+        document_ids: list[str | UUID] | None = None,
         top_k: int = 5,
     ) -> RAGAnswer:
         question = _validate(
@@ -46,6 +49,8 @@ class RAGService:
                 "context": context,
             }
         )
+        if not response.strip():
+            raise ValueError("The RAG service returned an empty answer.")
 
         sources = _build_sources(chunks)
 
@@ -62,7 +67,8 @@ class RAGService:
         question: str,
         *,
         user_id: str,
-        document_ids: list[str] | None = None,
+        document_id: str | UUID | None = None,
+        document_ids: list[str | UUID] | None = None,
         top_k: int = 5,
     ) -> RAGAnswerStream:
         question = _validate(
@@ -74,6 +80,7 @@ class RAGService:
         chunks = await retrieve(
             question=question,
             user_id=user_id,
+            document_id=document_id,
             document_ids=document_ids,
             top_k=top_k,
         )
@@ -99,14 +106,25 @@ class RAGService:
         question: str,
         context: str,
     ) -> AsyncIterator[str]:
-        async for chunk in self._chain.astream(
+        has_answer_text = False
+        stream = self._chain.astream(
             {
                 "question": question,
                 "context": context,
             }
-        ):
-            if chunk:
-                yield chunk
+        )
+        try:
+            async for chunk in stream:
+                if chunk:
+                    has_answer_text = has_answer_text or bool(chunk.strip())
+                    yield chunk
+        finally:
+            close = getattr(stream, "aclose", None)
+            if close is not None:
+                await close()
+
+        if not has_answer_text:
+            raise ValueError("The RAG service returned an empty answer.")
 
 
 def _build_context(
@@ -124,13 +142,9 @@ def _build_context(
         start=1,
     ):
         chunk = retrieved_chunk.chunk
-
-        source = chunk.metadata.get(
-            "file_name",
-            "Unknown source",
+        context_parts.append(
+            f"[Source {index}: {_source_name(chunk.metadata)}]\n{chunk.content}"
         )
-
-        context_parts.append(f"[Source {index}: {source}]\n{chunk.content}")
 
     context = "\n\n".join(context_parts)
 
@@ -140,18 +154,54 @@ def _build_context(
 def _build_sources(
     chunks: list[RetrievedChunk],
 ) -> list[Source]:
-    sources = [
-        Source(
-            document_id=chunk.chunk.metadata["document_id"],
-            document_version=chunk.chunk.metadata["document_version"],
-            chunk_id=chunk.chunk.id,
-            file_name=chunk.chunk.metadata["file_name"],
-            score=chunk.score,
+    sources: list[Source] = []
+    for retrieved_chunk in chunks:
+        metadata = retrieved_chunk.chunk.metadata
+        document_id = metadata.get("document_id")
+        document_version = metadata.get("document_version")
+        if (
+            document_id is None
+            or document_version is None
+            or isinstance(document_version, bool)
+            or not isinstance(document_version, int)
+            or document_version < 1
+        ):
+            raise ValueError(
+                f"Retrieved chunk {retrieved_chunk.chunk.id!r} is missing "
+                "valid document source metadata."
+            )
+
+        sources.append(
+            Source(
+                document_id=document_id,
+                document_version=document_version,
+                chunk_id=retrieved_chunk.chunk.id,
+                file_name=_source_name(metadata),
+                score=retrieved_chunk.score,
+            )
         )
-        for chunk in chunks
-    ]
 
     return sources
+
+
+def _source_name(metadata: dict[str, object]) -> str:
+    file_name = metadata.get("file_name")
+    if isinstance(file_name, str) and file_name.strip():
+        file_url = urlsplit(file_name)
+        if file_url.scheme in {"http", "https"} and file_url.hostname:
+            return PurePosixPath(file_url.path).name or file_url.hostname
+        return file_name
+
+    source_url = metadata.get("url")
+    if isinstance(source_url, str):
+        parsed_url = urlsplit(source_url)
+        return (
+            PurePosixPath(parsed_url.path).name
+            or parsed_url.hostname
+            or "Unknown source"
+        )
+
+    return str(file_name) if file_name else "Unknown source"
 
 
 def _validate(
@@ -165,10 +215,10 @@ def _validate(
     if not question:
         raise ValueError("question is required.")
 
-    if not user_id:
+    if not user_id or not user_id.strip():
         raise ValueError("user_id is required.")
 
-    if top_k <= 0:
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
         raise ValueError("top_k must be greater than zero.")
 
     return question

@@ -16,6 +16,7 @@ IMAGE_EXTENSIONS = frozenset(
         ".png",
         ".jpg",
         ".jpeg",
+        ".bmp",
         ".webp",
         ".tiff",
         ".tif",

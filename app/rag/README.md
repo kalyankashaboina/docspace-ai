@@ -205,29 +205,26 @@ The RAG implementation has a small number of components.
 
 ## `azure_openai.py`
 
-Responsible for communication with Azure OpenAI.
+Provides cached Azure chat-model clients for generation and vision. The normal
+chat model uses `AZURE_OPENAI_DEPLOYMENT`; the image loader uses
+`AZURE_OPENAI_VISION_DEPLOYMENT` when configured and otherwise uses that same
+deployment.
 
-It provides:
-
-```python
-generate()
-```
-
-for normal non-streaming generation and:
-
-```python
-stream()
-```
-
-for true streaming generation.
-
-The streaming implementation uses:
+`RAGService` builds its prompt/model/output-parser chain from the chat model.
+Non-streaming answers use the chain's `ainvoke()` method; streamed answers use
+the chain's `astream()` method. The module does not expose separate `generate()`
+or `stream()` functions.
 
 ```python
-AzureChatOpenAI.astream()
+get_llm()
 ```
 
-Therefore tokens are received from Azure OpenAI incrementally.
+```python
+get_vision_llm()
+```
+
+returns the configured models. Image loading calls the synchronous vision model
+from a worker thread so the async ingestion event loop is not blocked.
 
 ---
 
@@ -304,8 +301,8 @@ The `ChromaVectorStore` handles:
 * Vector similarity search
 * Filtering results
 * Deleting document vectors
-* Deleting document versions
-* Removing obsolete versions
+* Deleting a document version (`delete_version`)
+* Removing older versions (`delete_old_versions`)
 
 Chroma is the vector database used by the application.
 
@@ -339,6 +336,23 @@ The detector determines the source type.
 The registry selects the appropriate loader.
 
 The pipeline then uses the loader to read the document.
+
+URL ingestion accepts only HTTP(S) URLs whose resolved addresses are public.
+Redirects and environment-configured proxies are disabled, and requests have a
+finite timeout. These checks are defense in depth; deployments should also
+restrict outbound network access to prevent DNS-rebinding and routing-based
+access to internal services. URL query strings are retained in stored source
+metadata, so do not ingest URLs that contain credentials or signed tokens.
+
+Image ingestion uses Azure OpenAI vision to describe the image and transcribe
+readable text before chunking and embedding the description. PNG, JPEG, BMP,
+TIFF, and WebP files are normalized to JPEG; animated or multi-page images send
+up to 10 frames in one request. Images are resized to at most 2048 pixels per
+dimension, and converted data is limited to 20 MiB per request. Configure
+`AZURE_OPENAI_VISION_DEPLOYMENT` to use a separate vision-capable deployment;
+when unset, image ingestion uses `AZURE_OPENAI_DEPLOYMENT`, which must support
+image inputs. The vision request is made during worker ingestion, so the worker
+needs the Azure endpoint, API key, API version, and a vision-capable deployment.
 
 ---
 
@@ -492,7 +506,7 @@ It owns the technical ingestion dependencies required to process a document:
 
 ```text
 LoaderRegistry
-DocumentChunker
+chunk_documents()
 Embedder
 ChromaVectorStore
 ```
@@ -595,22 +609,24 @@ PROCESSING
    +-------> COMPLETED
    |
    +-------> FAILED
+   |
+   +-------> SKIPPED
 ```
 
 The worker claims a `QUEUED` job and changes it to `PROCESSING`.
+It marks a job `SKIPPED` when the document is missing or its version changed
+before ingestion starts.
 
-The pipeline updates the ingestion stage while processing.
+The worker tracks the current stage and in-flight batch in memory while
+processing. It writes one progress checkpoint after each batch has been
+embedded and indexed, including the last completed batch number, chunk/page
+counters, stage, and update time. If processing fails, it persists the failing
+stage and error details (including the in-flight batch in the error message)
+while preserving the last successful batch checkpoint and counters.
 
-Possible stages include:
+The job row is also written when a worker claims a job and when it completes or
+fails. Stage changes during an active batch are not written individually.
 
-```text
-QUEUED
-LOADING
-CHUNKING
-EMBEDDING
-INDEXING
-COMPLETED
-FAILED
 ```
 
 ---
@@ -722,21 +738,10 @@ delete_document()
 
 for removing all vectors belonging to a document.
 
-It also provides:
+It also provides `delete_version()` for removing one specific version.
 
-```python
-delete_document_version()
-```
-
-for removing one specific version.
-
-And:
-
-```python
-delete_obsolete_document_versions()
-```
-
-for removing older versions after the current version has been successfully indexed.
+`delete_old_versions()` removes older versions after the current version has
+been successfully indexed.
 
 ---
 
@@ -772,8 +777,7 @@ Example:
 
 This metadata is important for:
 
-* Filtering retrieval by user
-* Filtering retrieval by document
+* Filtering retrieval by selected document IDs
 * Identifying sources
 * Version management
 * Deleting document vectors
@@ -830,7 +834,7 @@ It coordinates:
 ```text
 Embedder
 ChromaVectorStore
-AzureOpenAI
+cached Azure chat model (`get_llm`)
 ```
 
 Its main operations are:
@@ -872,22 +876,20 @@ Embedder.embed_query()
 Query Embedding
    |
    v
-ChromaVectorStore.search()
+ChromaVectorStore.search_chunks()
 ```
 
-The search is filtered by:
-
-```text
-user_id
-```
-
-and optionally:
+The search is filtered by explicitly selected document ID(s):
 
 ```text
 document_id
 ```
 
-This prevents retrieval from returning unrelated users' document chunks.
+`user_id` is required by the retrieval API, but the current Chroma query does
+not include it as a metadata filter. The message flow first loads active
+document IDs belonging to the current user, then passes those IDs to RAG.
+Callers invoking retrieval directly must likewise pass only document IDs the
+user is authorized to query.
 
 ---
 
@@ -966,7 +968,7 @@ Azure OpenAI
       |
       | token/chunk
       v
-AzureOpenAI.stream()
+RAGService._stream()
       |
       v
 RAGService.stream_answer()
@@ -981,13 +983,14 @@ SSE
 Client
 ```
 
-The provider uses:
+The RAG chain streams with:
 
 ```python
-AzureChatOpenAI.astream()
+chain.astream()
 ```
 
-The backend does not wait for the entire answer before streaming.
+The chain streams output-parser chunks as they arrive; it does not wait for the
+entire answer before streaming.
 
 ---
 
@@ -1163,9 +1166,9 @@ Keep responsibilities simple.
 
 | Component           | Responsibility                               |
 | ------------------- | -------------------------------------------- |
-| `AzureOpenAI`       | Azure OpenAI generation and streaming        |
+| `azure_openai.py`   | Cached Azure chat and vision model clients   |
 | `Embedder`          | Generate document/query embeddings           |
-| `DocumentChunker`   | Split documents into chunks                  |
+| `chunk_documents`   | Split documents into batches of chunks       |
 | `ChromaVectorStore` | Store/search/delete vectors                  |
 | `LoaderRegistry`    | Select the correct document loader           |
 | Loaders             | Read individual source formats               |
@@ -1240,23 +1243,25 @@ Conceptually:
 RAGService
  ├── Embedder
  ├── ChromaVectorStore
- └── AzureOpenAI
+ └── cached Azure chat model (`get_llm`)
 ```
 
 These can be provided through FastAPI dependencies.
 
 ## Worker
 
-The worker needs the ingestion components.
+The worker needs the ingestion components and the Azure vision model when it
+processes image sources.
 
 Conceptually:
 
 ```text
 IngestionPipeline
  ├── LoaderRegistry
- ├── DocumentChunker
+ ├── chunk_documents()
  ├── Embedder
- └── ChromaVectorStore
+ ├── ChromaVectorStore
+ └── Azure vision model (for image sources)
 ```
 
 The important rule is:
@@ -1273,18 +1278,14 @@ The API does not need:
 
 ```text
 LoaderRegistry
-DocumentChunker
+chunk_documents()
 ```
 
 to answer a question.
 
-The worker does not need:
-
-```text
-AzureOpenAI
-```
-
-to ingest a document.
+The worker does not need the chat model for ordinary text/document ingestion,
+but image ingestion calls Azure OpenAI vision. Therefore the worker needs the
+Azure OpenAI configuration when image sources are accepted.
 
 Keeping the two flows separate avoids unnecessary initialization and keeps each process focused.
 
@@ -1331,7 +1332,7 @@ For example:
 ```text
 Embedder → embeddings
 ChromaVectorStore → vector operations
-DocumentChunker → chunking
+chunk_documents() → chunking
 ```
 
 Do not mix unrelated responsibilities.
@@ -1432,12 +1433,9 @@ app/rag/azure_openai.py
 
 The rest of the RAG flow should not need to know Azure-specific implementation details.
 
-The important operations are:
-
-```python
-generate()
-stream()
-```
+The module exposes cached `get_llm()` and `get_vision_llm()` clients.
+`RAGService` uses `ainvoke()` for complete answers and `astream()` for streaming
+through its composed LangChain chain.
 
 ---
 
@@ -1456,7 +1454,8 @@ This is why ingestion runs in a separate worker process.
 
 The pipeline processes chunks in batches rather than embedding and indexing every chunk individually.
 
-The current batch size is configurable.
+The default batch size is 32 chunks. It can be changed when constructing
+`IngestionPipeline`; it is not currently an environment setting.
 
 ---
 
@@ -1472,14 +1471,14 @@ The Chroma host and port come from application configuration.
 
 The API and worker must be able to reach the Chroma server when they perform vector operations.
 
-Typical local configuration:
+Typical Compose configuration:
 
 ```text
-Chroma:
-localhost:8000
+From the host:      localhost:8001
+Inside Compose:     chromadb:8000
 ```
 
-If the application runs inside Docker, the hostname may instead be the Chroma service name.
+The Chroma inspector notebook connects from the host to `localhost:8001`.
 
 ---
 
@@ -1497,10 +1496,11 @@ The worker cannot process jobs if it cannot connect to PostgreSQL.
 
 ## Upload succeeds but ingestion never starts
 
-Check that the worker is running:
+When using Docker Compose, check that the worker is running:
 
 ```bash
-python worker.py
+docker compose ps worker
+docker compose logs -f worker
 ```
 
 Then check the ingestion job status.
@@ -1542,7 +1542,7 @@ Check:
 1. The document ingestion job completed.
 2. Chroma is reachable.
 3. The correct collection is being used.
-4. The query uses the correct `user_id`.
+4. The request supplies the intended document ID(s).
 5. The document metadata contains the expected `document_id`.
 6. The embedding model is consistent between ingestion and retrieval.
 
@@ -1550,16 +1550,10 @@ Check:
 
 ## Answers are not streaming
 
-Verify that:
-
-```text
-AzureOpenAI.stream()
-```
-
-uses:
+The RAG chain streams with:
 
 ```python
-AzureChatOpenAI.astream()
+chain.astream()
 ```
 
 and that the message endpoint returns:
@@ -1568,7 +1562,8 @@ and that the message endpoint returns:
 text/event-stream
 ```
 
-The backend should not call the non-streaming `generate()` method for streaming requests.
+The backend should not use the chain's non-streaming `ainvoke()` method for
+streaming requests.
 
 ---
 
@@ -1660,7 +1655,7 @@ The final architecture can be summarized as two simple pipelines.
                    |
           ┌────────┼────────┐
           v        v        v
-       Embedder  Chroma  AzureOpenAI
+       Embedder  Chroma  Azure chat model
                            |
                            v
                          SSE

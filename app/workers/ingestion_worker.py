@@ -150,12 +150,6 @@ class IngestionWorker:
                 "user_id": document_data["user_id"],
             }
 
-            # Persist the initial stage.
-            await self._save_stage(
-                job_id=job_id,
-                stage=IngestionStage.LOADING,
-            )
-
             logger.info(
                 "Starting ingestion: job_id=%s document_id=%s version=%s",
                 job_id,
@@ -163,28 +157,16 @@ class IngestionWorker:
                 document_version,
             )
 
-            async def save_stage(
+            async def track_stage(
                 stage: IngestionStage,
                 batch_number: int,
             ) -> None:
-                """Persist the operation currently being executed."""
+                """Track the operation in memory for progress and failure reporting."""
 
                 nonlocal current_stage, current_batch
 
                 current_stage = stage
                 current_batch = batch_number
-
-                await self._save_stage(
-                    job_id=job_id,
-                    stage=stage,
-                )
-
-                logger.info(
-                    "Ingestion stage started: job_id=%s stage=%s batch=%s",
-                    job_id,
-                    stage.value,
-                    batch_number,
-                )
 
             async def save_progress(
                 total_pages: int | None,
@@ -195,10 +177,10 @@ class IngestionWorker:
             ) -> None:
                 """Persist progress after a successfully indexed batch."""
 
-                batch_size = self.pipeline.batch_size
-                batch_number = (
-                    processed_chunks + batch_size - 1
-                ) // batch_size
+                if current_batch < 1:
+                    raise RuntimeError(
+                        "A successful ingestion batch has no batch number."
+                    )
 
                 async with self.session_factory() as progress_session:
                     progress_job = (
@@ -228,20 +210,19 @@ class IngestionWorker:
                         indexed_chunks=indexed_chunks,
                         total_pages=total_pages,
                         processed_pages=processed_pages,
+                        last_completed_batch=current_batch,
+                        stage=current_stage,
                     )
 
-                    progress_job.last_completed_batch = batch_number
-                    progress_job.updated_at = datetime.now(timezone.utc)
-
-                    # Commit counters and checkpoint atomically.
                     await progress_session.commit()
 
                 logger.info(
                     "Ingestion progress saved: job_id=%s batch=%s "
-                    "processed_chunks=%s indexed_chunks=%s "
+                    "stage=%s processed_chunks=%s indexed_chunks=%s "
                     "processed_pages=%s total_pages=%s total_chunks=%s",
                     job_id,
-                    batch_number,
+                    current_batch,
+                    current_stage.value,
                     processed_chunks,
                     indexed_chunks,
                     processed_pages,
@@ -255,7 +236,7 @@ class IngestionWorker:
                 mime_type=document_data["mime_type"],
                 metadata=metadata,
                 progress_callback=save_progress,
-                stage_callback=save_stage,
+                stage_callback=track_stage,
             )
 
             # Mark completion in a short-lived transaction.
@@ -344,39 +325,6 @@ class IngestionWorker:
 
         return True
 
-    async def _save_stage(
-        self,
-        *,
-        job_id: UUID,
-        stage: IngestionStage,
-    ) -> None:
-        """Persist the current stage."""
-
-        async with self.session_factory() as session:
-            job = await self.ingestion_job_repository.get_by_id(
-                session,
-                job_id=job_id,
-            )
-
-            if job is None:
-                raise RuntimeError(
-                    f"Ingestion job {job_id} no longer exists."
-                )
-
-            if job.status != IngestionJobStatus.PROCESSING:
-                raise RuntimeError(
-                    f"Ingestion job {job_id} is no longer processing."
-                )
-
-            await self.ingestion_job_repository.update_stage(
-                session,
-                job=job,
-                stage=stage,
-            )
-
-            job.updated_at = datetime.now(timezone.utc)
-            await session.commit()
-
     async def _mark_skipped(
         self,
         *,
@@ -461,6 +409,7 @@ class IngestionWorker:
                 session,
                 job=job,
                 error_message=error_message,
+                stage=stage,
             )
 
             # Keep the last successful batch and progress counters.
@@ -471,4 +420,3 @@ class IngestionWorker:
             job_id,
             stage.value,
         )
-

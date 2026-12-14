@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
+from uuid import UUID
 
 from langchain_core.documents import Document
 
+from app.models.ingestion_job import IngestionStage
 from app.rag.chroma import get_vector_store
 from app.rag.chunker import chunk_documents
 from app.rag.embedder import get_embedder
@@ -20,6 +23,7 @@ ProgressCallback = Callable[
     [int | None, int, int, int | None, int],
     Awaitable[None],
 ]
+StageCallback = Callable[[IngestionStage, int], Awaitable[None]]
 
 
 class IngestionPipeline:
@@ -42,6 +46,7 @@ class IngestionPipeline:
         mime_type: str | None = None,
         metadata: dict[str, object] | None = None,
         progress_callback: ProgressCallback | None = None,
+        stage_callback: StageCallback | None = None,
     ) -> int:
         """Load, embed, and index chunks in batches."""
 
@@ -53,20 +58,36 @@ class IngestionPipeline:
 
         loader = self.loader_registry.get(source_type)
 
+        if stage_callback is not None:
+            await stage_callback(IngestionStage.LOADING, 0)
+
         total_pages = self._get_total_pages(
             source,
             source_type=source_type,
             loader=loader,
         )
 
-        documents = loader.lazy_load(
-            source,
-            metadata=metadata,
-        )
+        if source_type == SourceType.IMAGE:
+            documents = iter(
+                await asyncio.to_thread(
+                    loader.load,
+                    source,
+                    metadata=metadata,
+                )
+            )
+        else:
+            documents = loader.lazy_load(
+                source,
+                metadata=metadata,
+            )
+
+        if stage_callback is not None:
+            await stage_callback(IngestionStage.CHUNKING, 0)
 
         processed_chunks = 0
         indexed_chunks = 0
         processed_pages: set[int] = set()
+        batch_number = 0
 
         for chunks in chunk_documents(
             documents,
@@ -75,10 +96,16 @@ class IngestionPipeline:
             if not chunks:
                 continue
 
+            batch_number += 1
+            if stage_callback is not None:
+                await stage_callback(IngestionStage.CHUNKING, batch_number)
+
             # Save progress only after embedding and indexing succeed.
             indexed_count = await self.embed_and_index_chunks(
                 chunks,
                 source_type,
+                batch_number=batch_number,
+                stage_callback=stage_callback,
             )
 
             processed_chunks += len(chunks)
@@ -120,20 +147,29 @@ class IngestionPipeline:
         self,
         chunks: list[Document],
         source_type: SourceType,
+        *,
+        batch_number: int = 1,
+        stage_callback: StageCallback | None = None,
     ) -> int:
         """Embed and index one batch of chunks."""
 
         if not chunks:
             return 0
 
-        texts = [chunk.page_content for chunk in chunks]
-
-        embeddings = await self.embedder.embed_documents(texts)
-
         records = self.create_document_chunks(
             chunks,
             source_type,
         )
+
+        texts = [record.content for record in records]
+
+        if stage_callback is not None:
+            await stage_callback(IngestionStage.EMBEDDING, batch_number)
+
+        embeddings = await self.embedder.embed_documents(texts)
+
+        if stage_callback is not None:
+            await stage_callback(IngestionStage.INDEXING, batch_number)
 
         await self.vector_store.add_chunks(
             records,
@@ -155,26 +191,31 @@ class IngestionPipeline:
             chunk_metadata = dict(chunk.metadata)
 
             document_id = chunk_metadata.get("document_id")
-            if document_id is None:
+            if not isinstance(document_id, (str, UUID)) or not str(document_id).strip():
                 raise ValueError(
-                    "document_id is missing from chunk metadata."
+                    "document_id must be a non-empty string or UUID in chunk metadata."
                 )
+            normalized_document_id = str(document_id).strip()
 
-            version = int(
-                chunk_metadata.get("document_version", 1)
-            )
+            version = chunk_metadata.get("document_version")
+            if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+                raise ValueError(
+                    "document_version must be a positive integer in chunk metadata."
+                )
 
             chunk_index = chunk_metadata.get("chunk_index")
-            if chunk_index is None:
+            if (
+                isinstance(chunk_index, bool)
+                or not isinstance(chunk_index, int)
+                or chunk_index < 0
+            ):
                 raise ValueError(
-                    "chunk_index is missing from chunk metadata."
+                    "chunk_index must be a non-negative integer in chunk metadata."
                 )
 
-            chunk_id = (
-                f"{document_id}:v{version}:chunk-{chunk_index}"
-            )
+            chunk_id = f"{normalized_document_id}:v{version}:chunk-{chunk_index}"
 
-            chunk_metadata["document_id"] = str(document_id)
+            chunk_metadata["document_id"] = normalized_document_id
             chunk_metadata["document_version"] = version
             chunk_metadata["source_type"] = source_type.value
 
@@ -202,10 +243,9 @@ class IngestionPipeline:
 
         try:
             return loader.get_total_pages(source)  # type: ignore[attr-defined]
-        except Exception:
+        except Exception as error:
             logger.warning(
-                "Could not determine PDF page count for %s.",
-                source,
-                exc_info=True,
+                "Could not determine PDF page count: %s",
+                type(error).__name__,
             )
             return None
