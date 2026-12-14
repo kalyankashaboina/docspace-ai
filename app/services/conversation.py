@@ -6,7 +6,7 @@ from app.exceptions.chat_app_exceptions import ConversationNotFound
 from app.models.conversation import Conversation
 from app.models.user import User
 from app.repositories.conversation import ConversationRepository
-from app.schemas.conversation import ConversationCreate
+from app.schemas.conversation import ConversationCreate, ConversationUpdate
 
 
 class ConversationService:
@@ -50,6 +50,37 @@ class ConversationService:
         return await self.repo.get_conversations(
             db=db,
             user_id=current_user.id,
+        )
+
+    async def search_conversations(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        search_value: str,
+    ) -> list[Conversation]:
+        return await self.repo.search_conversations(
+            db=db,
+            user_id=current_user.id,
+            search_value=search_value,
+        )
+
+    async def update_conversation_by_id(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        conversation_id: UUID,
+        conversation_body: ConversationUpdate,
+    ) -> Conversation:
+        conversation = await self.get_conversation_by_id(
+            db=db,
+            current_user=current_user,
+            conversation_id=conversation_id,
+        )
+
+        return await self.repo.update_conversation(
+            db=db,
+            conversation=conversation,
+            title=conversation_body.title,
         )
 
     async def delete_conversation_by_id(

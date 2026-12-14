@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config.database import database
+from app.config.settings import settings
 from app.exceptions.chat_app_exceptions import AppException
 from app.middleware.logging_middleware import logger_middleware
 from app.routers.auth import router as auth
@@ -33,6 +34,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        settings.frontend_url,
         "http://localhost:3000",
     ],
     allow_credentials=True,

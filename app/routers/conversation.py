@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
@@ -11,6 +11,7 @@ from app.schemas.conversation import (
     ConversationCreate,
     ConversationListResponse,
     ConversationResponse,
+    ConversationUpdate,
 )
 from app.schemas.response import ApiResponse, ResponseStatus
 from app.services.conversation import ConversationService
@@ -81,6 +82,32 @@ async def get_all_conversations(
 
 
 @router.get(
+    "/search",
+    response_model=ApiResponse[list[ConversationListResponse]],
+)
+async def search_conversations(
+    search_value: str = Query(min_length=1, max_length=255),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    service: ConversationService = Depends(get_conversation_service),
+) -> ApiResponse[list[ConversationListResponse]]:
+    conversations = await service.search_conversations(
+        db=db,
+        current_user=current_user,
+        search_value=search_value,
+    )
+
+    return ApiResponse[list[ConversationListResponse]](
+        message="Conversations searched successfully.",
+        status=ResponseStatus.SUCCESS,
+        data=[
+            ConversationListResponse.model_validate(conversation)
+            for conversation in conversations
+        ],
+    )
+
+
+@router.get(
     "/{conversation_id}",
     response_model=ApiResponse[ConversationResponse],
 )
@@ -103,6 +130,31 @@ async def get_conversation_by_id(
         message="Conversation fetched successfully.",
         status=ResponseStatus.SUCCESS,
         data=conversation_response,
+    )
+
+
+@router.patch(
+    "/{conversation_id}",
+    response_model=ApiResponse[ConversationListResponse],
+)
+async def update_conversation_by_id(
+    conversation_id: UUID,
+    update_payload: ConversationUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    service: ConversationService = Depends(get_conversation_service),
+) -> ApiResponse[ConversationListResponse]:
+    conversation = await service.update_conversation_by_id(
+        db=db,
+        current_user=current_user,
+        conversation_id=conversation_id,
+        conversation_body=update_payload,
+    )
+
+    return ApiResponse[ConversationListResponse](
+        message="Conversation updated successfully.",
+        status=ResponseStatus.SUCCESS,
+        data=ConversationListResponse.model_validate(conversation),
     )
 
 

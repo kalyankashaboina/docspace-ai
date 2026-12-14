@@ -1,4 +1,12 @@
 
+# Shared backend image configuration
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: ai-chatbot-backend:dev
+  pull_policy: build
+
 services:
   # ==========================================
   # PostgreSQL Database
@@ -72,12 +80,7 @@ services:
   # FastAPI Backend
   # ==========================================
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-
-    image: ai-chatbot-backend:dev
-    pull_policy: build
+    <<: *backend
 
     container_name: ai_chatbot_backend
     restart: unless-stopped
@@ -98,7 +101,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-
       chromadb:
         condition: service_started
 
@@ -127,12 +129,7 @@ services:
   # Background Worker
   # ==========================================
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-
-    image: ai-chatbot-backend:dev
-    pull_policy: build
+    <<: *backend
 
     container_name: ai_chatbot_worker
     restart: unless-stopped
@@ -152,10 +149,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
-
       chromadb:
         condition: service_started
-
       app:
         condition: service_healthy
 

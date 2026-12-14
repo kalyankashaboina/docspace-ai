@@ -16,6 +16,17 @@ class ConversationCreate(BaseModel):
         return value
 
 
+class ConversationUpdate(BaseModel):
+    title: str | None = Field(..., max_length=255)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def strip_title(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
 class ConversationListResponse(BaseModel):
     id: UUID
     user_id: UUID

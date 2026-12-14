@@ -253,13 +253,21 @@ because Compose maps:
 
 # 8. Start the Complete Application
 
-The normal development command is:
+Start the complete stack in the foreground with:
+
+```bash
+docker compose up
+```
+
+Use `docker compose up -d` to run it in the background. Compose reuses the
+locally built backend image when it is available, avoiding an unnecessary
+rebuild on every start.
+
+If you change the backend Dockerfile or Python dependencies, rebuild explicitly:
 
 ```bash
 docker compose up --build
 ```
-
-This starts the complete development environment.
 
 The Compose stack includes:
 
@@ -283,7 +291,7 @@ The worker is already configured as a separate Compose service.
 To start everything in detached mode:
 
 ```bash
-docker compose up --build -d
+docker compose up -d
 ```
 
 Check running services:
@@ -365,10 +373,10 @@ http://localhost:3000
 
 The frontend depends on the backend service.
 
-Normal startup is still:
+Normal startup is:
 
 ```bash
-docker compose up --build
+docker compose up
 ```
 
 There is no need to manually start the frontend when using Compose.

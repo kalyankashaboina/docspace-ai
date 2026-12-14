@@ -58,6 +58,25 @@ class ConversationRepository:
 
         return list(result.scalars().all())
 
+    async def search_conversations(
+        self,
+        db: AsyncSession,
+        user_id: UUID,
+        search_value: str,
+    ) -> list[Conversation]:
+        statement = (
+            select(Conversation)
+            .where(
+                Conversation.user_id == user_id,
+                Conversation.title.ilike(f"%{search_value}%"),
+            )
+            .order_by(Conversation.id.desc())
+        )
+
+        result = await db.execute(statement)
+
+        return list(result.scalars().all())
+
     async def conversation_by_id(
         self,
         db: AsyncSession,
@@ -86,6 +105,18 @@ class ConversationRepository:
         await db.commit()
 
         return True
+
+    async def update_conversation(
+        self,
+        db: AsyncSession,
+        conversation: Conversation,
+        title: str | None,
+    ) -> Conversation:
+        conversation.title = title
+        await db.commit()
+        await db.refresh(conversation)
+
+        return conversation
 
     async def get_messages_by_conversation_id(
         self,

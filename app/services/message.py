@@ -4,14 +4,15 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.exceptions.chat_app_exceptions import ConversationNotFound
+from app.exceptions.chat_app_exceptions import ConversationNotFound, MessageNotFound
+from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
 from app.rag.rag_service import RAGService
 from app.repositories.conversation import ConversationRepository
 from app.repositories.document import DocumentRepository
 from app.repositories.message import MessageRepository
-from app.schemas.message import MessageCreate
+from app.schemas.message import MessageCreate, MessageUpdate
 from app.utils import get_logger
 
 logger = get_logger(__name__)
@@ -181,3 +182,103 @@ class MessageService:
         )
 
         return messages
+
+    async def search_messages(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        conversation_id: UUID,
+        search_value: str,
+    ) -> list[Message]:
+        await self.get_conversation(
+            db=db,
+            current_user=current_user,
+            conversation_id=conversation_id,
+        )
+
+        return await self.message_repo.search_messages(
+            db=db,
+            conversation_id=conversation_id,
+            user_id=current_user.id,
+            search_value=search_value,
+        )
+
+    async def get_message_by_id(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        conversation_id: UUID,
+        message_id: UUID,
+    ) -> Message:
+        await self.get_conversation(
+            db=db,
+            current_user=current_user,
+            conversation_id=conversation_id,
+        )
+        message = await self.message_repo.message_by_id(
+            db=db,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
+
+        if message is None:
+            raise MessageNotFound()
+
+        return message
+
+    async def update_message(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        conversation_id: UUID,
+        message_id: UUID,
+        message_data: MessageUpdate,
+    ) -> Message:
+        message = await self.get_message_by_id(
+            db=db,
+            current_user=current_user,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
+
+        return await self.message_repo.update_message(
+            db=db,
+            message=message,
+            message_data=message_data,
+        )
+
+    async def delete_message(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        conversation_id: UUID,
+        message_id: UUID,
+    ) -> bool:
+        message = await self.get_message_by_id(
+            db=db,
+            current_user=current_user,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
+
+        return await self.message_repo.delete_message(
+            db=db,
+            message=message,
+        )
+
+    async def get_conversation(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        conversation_id: UUID,
+    ) -> Conversation:
+        conversation = await self.conversation_repo.conversation_by_id(
+            db=db,
+            conversation_id=conversation_id,
+            user_id=current_user.id,
+        )
+
+        if conversation is None:
+            raise ConversationNotFound()
+
+        return conversation
