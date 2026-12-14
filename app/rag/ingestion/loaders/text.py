@@ -6,6 +6,7 @@ from langchain_community.document_loaders import (
 )
 from langchain_core.documents import Document
 
+from app.rag.exceptions import RAGError, RAGFileLoadError
 from app.rag.ingestion.loaders.base import BaseLoader
 
 
@@ -18,13 +19,17 @@ class TextFileLoader(BaseLoader):
     ) -> list[Document]:
         path = self._validate_source(source)
 
-        loader = LangChainTextLoader(
-            str(path),
-            encoding="utf-8",
-            autodetect_encoding=True,
-        )
-
-        documents = loader.load()
+        try:
+            loader = LangChainTextLoader(
+                str(path),
+                encoding="utf-8",
+                autodetect_encoding=True,
+            )
+            documents = loader.load()
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
         source_metadata = metadata or {}
 
         for document in documents:
@@ -45,23 +50,23 @@ class TextFileLoader(BaseLoader):
     ) -> Iterator[Document]:
         path = self._validate_source(source)
 
-        loader = LangChainTextLoader(
-            str(path),
-            encoding="utf-8",
-            autodetect_encoding=True,
-        )
-
         source_metadata = metadata or {}
-
-        for document in loader.lazy_load():
-            self._add_document_metadata(
-                document,
-                source_metadata,
+        try:
+            loader = LangChainTextLoader(
+                str(path),
+                encoding="utf-8",
+                autodetect_encoding=True,
             )
-
-            result = document
-
-            yield result
+            for document in loader.lazy_load():
+                self._add_document_metadata(
+                    document,
+                    source_metadata,
+                )
+                yield document
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
 
     @staticmethod
     def _validate_source(
@@ -70,14 +75,10 @@ class TextFileLoader(BaseLoader):
         path = Path(source)
 
         if not path.exists():
-            raise FileNotFoundError(
-                f"Text file not found: {path}",
-            )
+            raise RAGFileLoadError()
 
         if not path.is_file():
-            raise ValueError(
-                f"Text source is not a file: {path}",
-            )
+            raise RAGFileLoadError()
 
         result = path
 

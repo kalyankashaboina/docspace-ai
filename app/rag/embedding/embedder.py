@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
-from app.rag.embedding import get_embedding_model
+from app.rag.embedding.embedder_model import get_embedding_model
+from app.rag.exceptions import RAGEmbeddingError, RAGValidationError
 
 
 async def embed_documents(
@@ -15,12 +16,15 @@ async def embed_documents(
     if not normalized_texts:
         return []
 
-    embeddings = await asyncio.to_thread(
-        get_embedding_model().encode,
-        normalized_texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True,
-    )
+    try:
+        embeddings = await asyncio.to_thread(
+            get_embedding_model().encode,
+            normalized_texts,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+        )
+    except Exception as error:
+        raise RAGEmbeddingError() from error
 
     return embeddings.tolist()
 
@@ -32,12 +36,15 @@ async def embed_query(
 
     normalized_text = validate_text(text)
 
-    embedding = await asyncio.to_thread(
-        get_embedding_model().encode,
-        normalized_text,
-        convert_to_numpy=True,
-        normalize_embeddings=True,
-    )
+    try:
+        embedding = await asyncio.to_thread(
+            get_embedding_model().encode,
+            normalized_text,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+        )
+    except Exception as error:
+        raise RAGEmbeddingError() from error
 
     return embedding.tolist()
 
@@ -48,12 +55,12 @@ def validate_text(
     """Validate and normalize a single text."""
 
     if not isinstance(text, str):
-        raise ValueError("Embedding text must be a string.")
+        raise RAGValidationError()
 
     normalized_text = text.strip()
 
     if not normalized_text:
-        raise ValueError("Embedding text cannot be empty.")
+        raise RAGValidationError()
 
     return normalized_text
 
@@ -64,6 +71,6 @@ def validate_texts(
     """Validate and normalize multiple texts."""
 
     if not isinstance(texts, list):
-        raise ValueError("Embedding texts must be a list.")
+        raise RAGValidationError()
 
     return [validate_text(text) for text in texts]

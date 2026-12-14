@@ -4,6 +4,11 @@ from pathlib import Path
 from langchain_core.documents import Document
 from openpyxl import load_workbook
 
+from app.rag.exceptions import (
+    RAGError,
+    RAGFileLoadError,
+    RAGUnsupportedSourceError,
+)
 from app.rag.ingestion.loaders.base import BaseLoader
 
 
@@ -35,13 +40,13 @@ class XLSXLoader(BaseLoader):
 
         source_metadata = metadata or {}
 
-        workbook = load_workbook(
-            filename=path,
-            read_only=True,
-            data_only=True,
-        )
-
+        workbook = None
         try:
+            workbook = load_workbook(
+                filename=path,
+                read_only=True,
+                data_only=True,
+            )
             for worksheet in workbook.worksheets:
                 for row_number, row in enumerate(
                     worksheet.iter_rows(values_only=True),
@@ -71,8 +76,13 @@ class XLSXLoader(BaseLoader):
                     )
 
                     yield result
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
         finally:
-            workbook.close()
+            if workbook is not None:
+                workbook.close()
 
     @staticmethod
     def _validate_source(
@@ -81,19 +91,13 @@ class XLSXLoader(BaseLoader):
         path = Path(source)
 
         if not path.exists():
-            raise FileNotFoundError(
-                f"XLSX file not found: {path}",
-            )
+            raise RAGFileLoadError()
 
         if not path.is_file():
-            raise ValueError(
-                f"XLSX source is not a file: {path}",
-            )
+            raise RAGFileLoadError()
 
         if path.suffix.lower() != ".xlsx":
-            raise ValueError(
-                f"Expected XLSX file, got: {path.suffix}",
-            )
+            raise RAGUnsupportedSourceError()
 
         result = path
 

@@ -6,6 +6,11 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from langchain_core.documents import Document
 
+from app.rag.exceptions import (
+    RAGError,
+    RAGFileLoadError,
+    RAGUnsupportedSourceError,
+)
 from app.rag.ingestion.loaders.base import BaseLoader
 
 
@@ -36,50 +41,19 @@ class DOCXLoader(BaseLoader):
         path = self._validate_source(source)
 
         source_metadata = metadata or {}
-        docx_document = DocxDocument(str(path))
+        try:
+            docx_document = DocxDocument(str(path))
+            paragraph_index = 0
+            table_index = 0
 
-        paragraph_index = 0
-        table_index = 0
+            for block in docx_document.iter_inner_content():
+                if isinstance(block, Paragraph):
+                    content = block.text.strip()
+                    current_paragraph_index = paragraph_index
+                    paragraph_index += 1
 
-        for block in docx_document.iter_inner_content():
-            if isinstance(block, Paragraph):
-                content = block.text.strip()
-
-                current_paragraph_index = paragraph_index
-                paragraph_index += 1
-
-                if not content:
-                    continue
-
-                document_metadata = {
-                    **source_metadata,
-                    "source_type": "docx",
-                    "file_name": source_metadata.get(
-                        "file_name",
-                        path.name,
-                    ),
-                    "content_type": "paragraph",
-                    "paragraph_index": current_paragraph_index,
-                }
-
-                result = Document(
-                    page_content=content,
-                    metadata=document_metadata,
-                )
-
-                yield result
-
-            elif isinstance(block, Table):
-                current_table_index = table_index
-                table_index += 1
-
-                for row_index, row in enumerate(block.rows):
-                    values = [cell.text.strip() for cell in row.cells]
-
-                    if not any(values):
+                    if not content:
                         continue
-
-                    content = " | ".join(values)
 
                     document_metadata = {
                         **source_metadata,
@@ -88,17 +62,44 @@ class DOCXLoader(BaseLoader):
                             "file_name",
                             path.name,
                         ),
-                        "content_type": "table_row",
-                        "table_index": current_table_index,
-                        "row_index": row_index,
+                        "content_type": "paragraph",
+                        "paragraph_index": current_paragraph_index,
                     }
-
-                    result = Document(
+                    yield Document(
                         page_content=content,
                         metadata=document_metadata,
                     )
 
-                    yield result
+                elif isinstance(block, Table):
+                    current_table_index = table_index
+                    table_index += 1
+
+                    for row_index, row in enumerate(block.rows):
+                        values = [cell.text.strip() for cell in row.cells]
+
+                        if not any(values):
+                            continue
+
+                        content = " | ".join(values)
+                        document_metadata = {
+                            **source_metadata,
+                            "source_type": "docx",
+                            "file_name": source_metadata.get(
+                                "file_name",
+                                path.name,
+                            ),
+                            "content_type": "table_row",
+                            "table_index": current_table_index,
+                            "row_index": row_index,
+                        }
+                        yield Document(
+                            page_content=content,
+                            metadata=document_metadata,
+                        )
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
 
     @staticmethod
     def _validate_source(
@@ -107,19 +108,13 @@ class DOCXLoader(BaseLoader):
         path = Path(source)
 
         if not path.exists():
-            raise FileNotFoundError(
-                f"DOCX file not found: {path}",
-            )
+            raise RAGFileLoadError()
 
         if not path.is_file():
-            raise ValueError(
-                f"DOCX source is not a file: {path}",
-            )
+            raise RAGFileLoadError()
 
         if path.suffix.lower() != ".docx":
-            raise ValueError(
-                f"Expected DOCX file, got: {path.suffix}",
-            )
+            raise RAGUnsupportedSourceError()
 
         result = path
 

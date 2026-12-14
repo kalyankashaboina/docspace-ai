@@ -5,7 +5,12 @@ from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from app.rag.generation.lcel import build_generation_chain
+from app.rag.exceptions import (
+    RAGGenerationError,
+    RAGRetrievalError,
+    RAGValidationError,
+)
+from app.rag.generation.lcel import build_rag_chain
 from app.rag.models.entities import RetrievedChunk
 from app.rag.models.results import RAGAnswer, RAGAnswerStream, Source
 from app.rag.retrieval.retrieval import retrieve_chunks
@@ -15,7 +20,7 @@ class RAGService:
     """Coordinate retrieval and answer generation."""
 
     def __init__(self) -> None:
-        self.generation_chain = build_generation_chain()
+        self.generation_chain = build_rag_chain()
 
     async def answer(
         self,
@@ -42,15 +47,18 @@ class RAGService:
 
         context = build_context(chunks)
 
-        answer = await self.generation_chain.ainvoke(
-            {
-                "question": question,
-                "context": context,
-            }
-        )
+        try:
+            answer = await self.generation_chain.ainvoke(
+                {
+                    "question": question,
+                    "context": context,
+                }
+            )
+        except Exception as error:
+            raise RAGGenerationError() from error
 
         if not answer.strip():
-            raise ValueError("The generated answer is empty.")
+            raise RAGGenerationError()
 
         sources = build_sources(chunks)
 
@@ -111,10 +119,13 @@ class RAGService:
         )
 
         try:
-            async for token in answer_stream:
-                if token:
-                    has_answer_text = has_answer_text or bool(token.strip())
-                    yield token
+            try:
+                async for token in answer_stream:
+                    if token:
+                        has_answer_text = has_answer_text or bool(token.strip())
+                        yield token
+            except Exception as error:
+                raise RAGGenerationError() from error
         finally:
             close_stream = getattr(answer_stream, "aclose", None)
 
@@ -122,7 +133,7 @@ class RAGService:
                 await close_stream()
 
         if not has_answer_text:
-            raise ValueError("The generated answer is empty.")
+            raise RAGGenerationError()
 
 
 def validate_question(
@@ -136,13 +147,13 @@ def validate_question(
     question = question.strip()
 
     if not question:
-        raise ValueError("question is required.")
+        raise RAGValidationError()
 
     if not user_id or not user_id.strip():
-        raise ValueError("user_id is required.")
+        raise RAGValidationError()
 
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
-        raise ValueError("top_k must be greater than zero.")
+        raise RAGValidationError()
 
     return question
 
@@ -183,10 +194,7 @@ def build_sources(chunks: list[RetrievedChunk]) -> list[Source]:
             or not isinstance(document_version, int)
             or document_version < 1
         ):
-            raise ValueError(
-                f"Retrieved chunk {retrieved_chunk.chunk.id!r} is missing "
-                "valid document source metadata."
-            )
+            raise RAGRetrievalError()
 
         sources.append(
             Source(

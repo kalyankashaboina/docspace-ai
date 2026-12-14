@@ -3,11 +3,18 @@ import io
 from collections.abc import Iterator
 from pathlib import Path
 
-from app.rag.generation.llm import get_vision_llm
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage
 from PIL import Image, ImageOps
 
+from app.rag.exceptions import (
+    RAGError,
+    RAGFileLoadError,
+    RAGGenerationError,
+    RAGUnsupportedSourceError,
+    RAGValidationError,
+)
+from app.rag.generation.llm import get_vision_model
 from app.rag.ingestion.loaders.base import BaseLoader
 
 
@@ -36,42 +43,47 @@ class ImageLoader(BaseLoader):
         frame_sizes: list[tuple[int, int]] = []
         total_bytes = 0
 
-        with Image.open(path) as source_image:
-            frame_count = getattr(source_image, "n_frames", 1)
-            if frame_count > self.MAX_FRAMES:
-                raise ValueError(
-                    f"Image has {frame_count} frames; at most "
-                    f"{self.MAX_FRAMES} can be processed at once."
-                )
+        try:
+            with Image.open(path) as source_image:
+                frame_count = getattr(source_image, "n_frames", 1)
+                if frame_count > self.MAX_FRAMES:
+                    raise RAGValidationError()
 
-            for frame_index in range(frame_count):
-                source_image.seek(frame_index)
-                frame = ImageOps.exif_transpose(source_image.copy())
-                frame.thumbnail(
-                    (self.MAX_DIMENSION, self.MAX_DIMENSION),
-                    Image.Resampling.LANCZOS,
-                )
-
-                if frame.mode in {"RGBA", "LA"} or "transparency" in frame.info:
-                    rgba = frame.convert("RGBA")
-                    background = Image.new("RGB", rgba.size, "white")
-                    background.paste(rgba, mask=rgba.getchannel("A"))
-                    frame = background
-                else:
-                    frame = frame.convert("RGB")
-
-                frame_sizes.append(frame.size)
-                encoded_image = io.BytesIO()
-                frame.save(encoded_image, format="JPEG", quality=85, optimize=True)
-                image_data = encoded_image.getvalue()
-                total_bytes += len(image_data)
-                if total_bytes > self.MAX_REQUEST_IMAGE_BYTES:
-                    raise ValueError(
-                        "Converted image data exceeds the 20 MiB Azure request limit."
+                for frame_index in range(frame_count):
+                    source_image.seek(frame_index)
+                    frame = ImageOps.exif_transpose(source_image.copy())
+                    frame.thumbnail(
+                        (self.MAX_DIMENSION, self.MAX_DIMENSION),
+                        Image.Resampling.LANCZOS,
                     )
 
-                encoded = base64.b64encode(image_data).decode("ascii")
-                image_urls.append(f"data:image/jpeg;base64,{encoded}")
+                    if frame.mode in {"RGBA", "LA"} or "transparency" in frame.info:
+                        rgba = frame.convert("RGBA")
+                        background = Image.new("RGB", rgba.size, "white")
+                        background.paste(rgba, mask=rgba.getchannel("A"))
+                        frame = background
+                    else:
+                        frame = frame.convert("RGB")
+
+                    frame_sizes.append(frame.size)
+                    encoded_image = io.BytesIO()
+                    frame.save(
+                        encoded_image,
+                        format="JPEG",
+                        quality=85,
+                        optimize=True,
+                    )
+                    image_data = encoded_image.getvalue()
+                    total_bytes += len(image_data)
+                    if total_bytes > self.MAX_REQUEST_IMAGE_BYTES:
+                        raise RAGValidationError()
+
+                    encoded = base64.b64encode(image_data).decode("ascii")
+                    image_urls.append(f"data:image/jpeg;base64,{encoded}")
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
 
         message_content: list[dict[str, object]] = [
             {
@@ -92,10 +104,15 @@ class ImageLoader(BaseLoader):
             for image_url in image_urls
         )
 
-        response = get_vision_llm().invoke([HumanMessage(content=message_content)])
+        try:
+            response = get_vision_model().invoke(
+                [HumanMessage(content=message_content)]
+            )
+        except Exception as error:
+            raise RAGGenerationError() from error
         description = response.content
         if not isinstance(description, str) or not description.strip():
-            raise ValueError("Azure OpenAI returned an empty image description.")
+            raise RAGGenerationError()
 
         document_metadata: dict[str, object] = {
             **(metadata or {}),
@@ -128,12 +145,12 @@ class ImageLoader(BaseLoader):
         path = Path(source)
 
         if not path.exists():
-            raise FileNotFoundError(f"Image file not found: {path}")
+            raise RAGFileLoadError()
 
         if not path.is_file():
-            raise ValueError(f"Image source is not a file: {path}")
+            raise RAGFileLoadError()
 
         if path.suffix.lower() not in ImageLoader.SUPPORTED_EXTENSIONS:
-            raise ValueError(f"Unsupported image format: {path.suffix}")
+            raise RAGUnsupportedSourceError()
 
         return path

@@ -9,6 +9,11 @@ from langchain_community.document_loaders import WebBaseLoader
 from langchain_core.documents import Document
 from requests import HTTPError, RequestException, Response, Session
 
+from app.rag.exceptions import (
+    RAGConnectionError,
+    RAGURLLoadError,
+    RAGValidationError,
+)
 from app.rag.ingestion.loaders.base import BaseLoader
 from app.utils.logger import get_logger
 
@@ -44,7 +49,7 @@ def _raise_sanitized_request_error(error: RequestException) -> NoReturn:
         "URL ingestion request failed: exception_type=%s",
         type(error).__name__,
     )
-    raise RuntimeError(f"URL request failed ({type(error).__name__}).") from None
+    raise RAGURLLoadError() from None
 
 
 class URLLoader(BaseLoader):
@@ -61,6 +66,8 @@ class URLLoader(BaseLoader):
             documents = loader.load()
         except RequestException as error:
             _raise_sanitized_request_error(error)
+        except Exception as error:
+            raise RAGURLLoadError() from error
 
         source_metadata = metadata or {}
 
@@ -96,6 +103,8 @@ class URLLoader(BaseLoader):
                 yield document
         except RequestException as error:
             _raise_sanitized_request_error(error)
+        except Exception as error:
+            raise RAGURLLoadError() from error
 
     @staticmethod
     def _validate_source(source: str) -> str:
@@ -108,9 +117,7 @@ class URLLoader(BaseLoader):
             or parsed_url.username is not None
             or parsed_url.password is not None
         ):
-            raise ValueError(
-                "URL must be HTTP(S), include a host, and not include credentials."
-            )
+            raise RAGValidationError()
 
         hostname = parsed_url.hostname.rstrip(".")
         try:
@@ -121,11 +128,13 @@ class URLLoader(BaseLoader):
                 ipaddress.ip_address(address_info[4][0].split("%", 1)[0])
                 for address_info in socket.getaddrinfo(hostname, port)
             }
-        except (OSError, ValueError) as error:
-            raise ValueError(f"Could not validate URL host: {hostname}") from error
+        except ValueError as error:
+            raise RAGValidationError() from error
+        except OSError as error:
+            raise RAGConnectionError() from error
 
         if not addresses or any(not address.is_global for address in addresses):
-            raise ValueError("URL host must resolve only to public IP addresses.")
+            raise RAGValidationError()
 
         return normalized_source
 

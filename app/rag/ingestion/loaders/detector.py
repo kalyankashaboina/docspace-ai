@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from app.rag.exceptions import RAGUnsupportedSourceError
 from app.rag.models.enums import SourceType
 
 TEXT_EXTENSIONS = frozenset(
@@ -98,6 +99,4 @@ def detect_source_type(
 
         return result
 
-    raise ValueError(
-        f"Unsupported source type: {filename or mime_type or source}",
-    )
+    raise RAGUnsupportedSourceError()

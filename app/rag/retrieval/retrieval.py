@@ -3,8 +3,9 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.rag.embedding.embedder import embed_query
+from app.rag.exceptions import RAGValidationError
 from app.rag.models.entities import RetrievedChunk
-from app.rag.store.chroma import get_vector_store
+from app.rag.store.chroma import search_chunks
 
 
 async def retrieve_chunks(
@@ -35,7 +36,7 @@ async def retrieve_chunks(
         "document_id": {"$in": normalized_document_ids},
     }
 
-    return await get_vector_store().search_chunks(
+    return await search_chunks(
         embedding=query_embedding,
         top_k=top_k,
         filters=filters,
@@ -46,7 +47,7 @@ def validate_question(question: str) -> str:
     """Validate and normalize the search question."""
 
     if not isinstance(question, str) or not question.strip():
-        raise ValueError("question is required.")
+        raise RAGValidationError()
 
     return question.strip()
 
@@ -55,7 +56,7 @@ def validate_user_id(user_id: str) -> str:
     """Validate and normalize the user ID."""
 
     if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("user_id is required.")
+        raise RAGValidationError()
 
     return user_id.strip()
 
@@ -64,7 +65,7 @@ def validate_top_k(top_k: int) -> None:
     """Validate the number of chunks to retrieve."""
 
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
-        raise ValueError("top_k must be greater than zero.")
+        raise RAGValidationError()
 
 
 def normalize_document_ids(
@@ -75,7 +76,7 @@ def normalize_document_ids(
     """Validate, normalize, and remove duplicate document IDs."""
 
     if document_ids is not None and not isinstance(document_ids, list):
-        raise ValueError("document_ids must be a list.")
+        raise RAGValidationError()
 
     selected_document_ids = list(document_ids or [])
 
@@ -86,12 +87,12 @@ def normalize_document_ids(
 
     for selected_id in selected_document_ids:
         if not isinstance(selected_id, (str, UUID)):
-            raise ValueError("Document IDs must be strings or UUIDs.")
+            raise RAGValidationError()
 
         normalized_id = str(selected_id).strip()
 
         if not normalized_id:
-            raise ValueError("Document IDs cannot be empty.")
+            raise RAGValidationError()
 
         if normalized_id not in normalized_document_ids:
             normalized_document_ids.append(normalized_id)

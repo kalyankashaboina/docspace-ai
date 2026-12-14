@@ -10,12 +10,13 @@ from langchain_core.documents import Document
 
 from app.models.ingestion_job import IngestionStage
 from app.rag.embedding.embedder import embed_documents
+from app.rag.exceptions import RAGValidationError
 from app.rag.ingestion.chunker import chunk_documents
 from app.rag.ingestion.loaders.detector import detect_source_type
-from app.rag.ingestion.loaders.registry import LoaderRegistry
+from app.rag.ingestion.loaders.registry import get_loader
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
-from app.rag.store.chroma import ChromaVectorStore, get_vector_store
+from app.rag.store.chroma import add_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +38,9 @@ class IngestionPipeline:
         self,
         *,
         batch_size: int = 32,
-        loader_registry: LoaderRegistry | None = None,
-        vector_store: ChromaVectorStore | None = None,
     ) -> None:
         validate_batch_size(batch_size)
 
-        self.loader_registry = loader_registry or LoaderRegistry()
-        self.vector_store = vector_store or get_vector_store()
         self.batch_size = batch_size
 
     async def run(
@@ -64,7 +61,7 @@ class IngestionPipeline:
             source=str(source),
         )
 
-        loader = self.loader_registry.get(source_type)
+        loader = get_loader(source_type)
 
         if stage_callback:
             await stage_callback(IngestionStage.LOADING, 0)
@@ -183,7 +180,7 @@ class IngestionPipeline:
                 batch_number,
             )
 
-        await self.vector_store.add_chunks(
+        await add_chunks(
             records,
             embeddings,
         )
@@ -199,7 +196,7 @@ def validate_batch_size(batch_size: int) -> None:
         or not isinstance(batch_size, int)
         or batch_size < 1
     ):
-        raise ValueError("batch_size must be greater than zero.")
+        raise RAGValidationError()
 
 
 def create_chunks(
@@ -216,14 +213,14 @@ def create_chunks(
         document_id = metadata.get("document_id")
 
         if not isinstance(document_id, (str, UUID)) or not str(document_id).strip():
-            raise ValueError("document_id must be a non-empty string or UUID.")
+            raise RAGValidationError()
 
         document_id = str(document_id).strip()
 
         version = metadata.get("document_version")
 
         if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-            raise ValueError("document_version must be a positive integer.")
+            raise RAGValidationError()
 
         chunk_index = metadata.get("chunk_index")
 
@@ -232,7 +229,7 @@ def create_chunks(
             or not isinstance(chunk_index, int)
             or chunk_index < 0
         ):
-            raise ValueError("chunk_index must be a non-negative integer.")
+            raise RAGValidationError()
 
         chunk_id = f"{document_id}:v{version}:chunk-{chunk_index}"
 
@@ -266,11 +263,4 @@ def count_pages(
     if not callable(get_total_pages):
         return None
 
-    try:
-        return get_total_pages(source)
-    except Exception as error:
-        logger.warning(
-            "Could not determine PDF page count: %s",
-            type(error).__name__,
-        )
-        return None
+    return get_total_pages(source)

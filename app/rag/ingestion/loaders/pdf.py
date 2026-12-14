@@ -6,6 +6,11 @@ from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 
 from app.config.constants import UPLOADS_DIR
+from app.rag.exceptions import (
+    RAGError,
+    RAGFileLoadError,
+    RAGUnsupportedSourceError,
+)
 from app.rag.ingestion.loaders.base import BaseLoader
 from app.utils.logger import get_logger
 
@@ -21,8 +26,13 @@ class PDFLoader(BaseLoader):
     ) -> list[Document]:
         path = self._validate_source(source)
 
-        loader = PyMuPDFLoader(str(path))
-        documents = loader.load()
+        try:
+            loader = PyMuPDFLoader(str(path))
+            documents = loader.load()
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
 
         source_metadata = metadata or {}
 
@@ -42,15 +52,19 @@ class PDFLoader(BaseLoader):
     ) -> Iterator[Document]:
         path = self._validate_source(source)
 
-        loader = PyMuPDFLoader(str(path))
         source_metadata = metadata or {}
-
-        for document in loader.lazy_load():
-            self._add_document_metadata(
-                document,
-                source_metadata,
-            )
-            yield document
+        try:
+            loader = PyMuPDFLoader(str(path))
+            for document in loader.lazy_load():
+                self._add_document_metadata(
+                    document,
+                    source_metadata,
+                )
+                yield document
+        except RAGError:
+            raise
+        except Exception as error:
+            raise RAGFileLoadError() from error
 
     def get_total_pages(
         self,
@@ -59,8 +73,11 @@ class PDFLoader(BaseLoader):
         """Return the total number of pages without extracting page text."""
         path = self._validate_source(source)
 
-        with pymupdf.open(path) as pdf:
-            return pdf.page_count
+        try:
+            with pymupdf.open(path) as pdf:
+                return pdf.page_count
+        except Exception as error:
+            raise RAGFileLoadError() from error
 
     @staticmethod
     def _validate_source(
@@ -69,19 +86,13 @@ class PDFLoader(BaseLoader):
         path = Path(source)
 
         if not path.exists():
-            raise FileNotFoundError(
-                f"PDF file not found: {path}",
-            )
+            raise RAGFileLoadError()
 
         if not path.is_file():
-            raise ValueError(
-                f"PDF source is not a file: {path}",
-            )
+            raise RAGFileLoadError()
 
         if path.suffix.lower() != ".pdf":
-            raise ValueError(
-                f"Expected PDF file, got: {path.suffix}",
-            )
+            raise RAGUnsupportedSourceError()
 
         return path
 

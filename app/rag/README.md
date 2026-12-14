@@ -150,27 +150,40 @@ The worker is a separate process:
 
 # 4. Project Structure
 
-The RAG code is intentionally kept flat.
+The RAG package separates orchestration, embeddings, retrieval, generation,
+storage, source loaders, and shared models. Utility modules expose functions;
+the pipeline and answer service orchestrate workflows as classes, while
+source loaders encapsulate their loader behavior.
 
 ```text
 app/rag/
-├── azure_openai.py
-├── chroma.py
-├── chunker.py
-├── embedder.py
-├── ingestion_pipeline.py
-├── service.py
-├── loaders/
-│   ├── base.py
-│   ├── detector.py
-│   ├── docx.py
-│   ├── image.py
-│   ├── pdf.py
-│   ├── registry.py
-│   ├── text.py
-│   ├── url.py
-│   ├── xlsx.py
-│   └── __init__.py
+├── exceptions.py
+├── rag_service.py
+├── embedding/
+│   ├── embedder.py
+│   └── embedder_model.py
+├── generation/
+│   ├── llm.py
+│   ├── lcel.py
+│   ├── output_parser.py
+│   └── prompt.py
+├── ingestion/
+│   ├── chunker.py
+│   ├── pipeline.py
+│   └── loaders/
+│       ├── base.py
+│       ├── detector.py
+│       ├── registry.py
+│       ├── docx.py
+│       ├── image.py
+│       ├── pdf.py
+│       ├── text.py
+│       ├── url.py
+│       └── xlsx.py
+├── retrieval/
+│   └── retrieval.py
+├── store/
+│   └── chroma.py
 ├── models/
 │   ├── entities.py
 │   ├── enums.py
@@ -203,7 +216,7 @@ main.py
 
 The RAG implementation has a small number of components.
 
-## `azure_openai.py`
+## `generation/llm.py`
 
 Provides cached Azure chat-model clients for generation and vision. The normal
 chat model uses `AZURE_OPENAI_DEPLOYMENT`; the image loader uses
@@ -216,11 +229,11 @@ the chain's `astream()` method. The module does not expose separate `generate()`
 or `stream()` functions.
 
 ```python
-get_llm()
+get_chat_model()
 ```
 
 ```python
-get_vision_llm()
+get_vision_model()
 ```
 
 returns the configured models. Image loading calls the synchronous vision model
@@ -290,21 +303,23 @@ Chunking is performed before embeddings are generated.
 
 ---
 
-## `chroma.py`
+## `store/chroma.py`
 
 Responsible for vector storage and vector search.
 
-The `ChromaVectorStore` handles:
+The `store/chroma.py` module exposes function-based vector operations:
 
-* Creating/accessing the Chroma collection
-* Upserting document chunks
-* Vector similarity search
-* Filtering results
-* Deleting document vectors
+* `get_collection()` creates/accesses the cached Chroma collection
+* `add_chunks()` upserts document chunks
+* `search_chunks()` performs vector similarity search and filtering
+* `delete_document()` removes a document's vectors
 * Deleting a document version (`delete_version`)
 * Removing older versions (`delete_old_versions`)
 
 Chroma is the vector database used by the application.
+Input and response validation failures use `RAGValidationError`; Chroma
+connectivity and malformed search results use `RAGConnectionError` and
+`RAGRetrievalError`, respectively.
 
 ---
 
@@ -505,10 +520,10 @@ Do not start it from FastAPI lifespan.
 It owns the technical ingestion dependencies required to process a document:
 
 ```text
-LoaderRegistry
+get_loader(source_type)
 chunk_documents()
-Embedder
-ChromaVectorStore
+embed_documents()
+add_chunks()
 ```
 
 This keeps component construction and ingestion execution together instead of spreading it across multiple service/container classes.
@@ -832,9 +847,9 @@ Documents are already indexed by the ingestion pipeline.
 It coordinates:
 
 ```text
-Embedder
-ChromaVectorStore
-cached Azure chat model (`get_llm`)
+embed_query()
+search_chunks()
+cached Azure chat model (`get_chat_model`)
 ```
 
 Its main operations are:
@@ -870,13 +885,13 @@ For every question:
 Question
    |
    v
-Embedder.embed_query()
+embed_query()
    |
    v
 Query Embedding
    |
    v
-ChromaVectorStore.search_chunks()
+search_chunks()
 ```
 
 The search is filtered by explicitly selected document ID(s):
@@ -1166,11 +1181,11 @@ Keep responsibilities simple.
 
 | Component           | Responsibility                               |
 | ------------------- | -------------------------------------------- |
-| `azure_openai.py`   | Cached Azure chat and vision model clients   |
-| `Embedder`          | Generate document/query embeddings           |
+| `generation/llm.py` | Cached Azure chat and vision model clients   |
+| `embedder.py`       | Generate document/query embeddings           |
 | `chunk_documents`   | Split documents into batches of chunks       |
-| `ChromaVectorStore` | Store/search/delete vectors                  |
-| `LoaderRegistry`    | Select the correct document loader           |
+| `store/chroma.py`   | Store/search/delete vectors                  |
+| `get_loader()`      | Select the correct document loader           |
 | Loaders             | Read individual source formats               |
 | `IngestionPipeline` | Complete document ingestion flow             |
 | `IngestionWorker`   | Poll and process ingestion jobs              |
@@ -1241,9 +1256,9 @@ Conceptually:
 
 ```text
 RAGService
- ├── Embedder
- ├── ChromaVectorStore
- └── cached Azure chat model (`get_llm`)
+ ├── embed_query()
+ ├── search_chunks()
+ └── cached Azure chat model (`get_chat_model`)
 ```
 
 These can be provided through FastAPI dependencies.
@@ -1257,10 +1272,10 @@ Conceptually:
 
 ```text
 IngestionPipeline
- ├── LoaderRegistry
+ ├── get_loader()
  ├── chunk_documents()
  ├── Embedder
- ├── ChromaVectorStore
+ ├── add_chunks()
  └── Azure vision model (for image sources)
 ```
 
@@ -1277,7 +1292,7 @@ The pipeline owns the ingestion dependencies.
 The API does not need:
 
 ```text
-LoaderRegistry
+get_loader()
 chunk_documents()
 ```
 
@@ -1305,6 +1320,24 @@ The worker then continues processing future jobs.
 
 A single failed document should not terminate the worker process.
 
+RAG-specific exception types are defined in [`exceptions.py`](./exceptions.py).
+Catch `RAGError` when a caller handles all RAG failures; catch the narrowest
+subclass when behavior depends on the failure stage:
+Raise these exception classes without arguments. Each class defines its
+user-facing `detail`, which is also the exception message.
+
+* `RAGFileLoadError` and `RAGURLLoadError` identify source-loading failures.
+* `RAGUnsupportedSourceError` identifies unsupported file or source types.
+* `RAGChunkingError` identifies failures while splitting source documents.
+* `RAGStorageError` identifies failures persisting or deleting chunks.
+* `RAGEmbeddingError`, `RAGRetrievalError`, and `RAGGenerationError` identify
+  their respective pipeline stages.
+* `RAGValidationError`, `RAGConfigurationError`, and `RAGConnectionError`
+  identify invalid inputs, configuration, and dependency connectivity.
+
+`RAGLoaderError` and `RAGIngestionError` are category base classes for shared
+handling of loader and ingestion failures.
+
 ---
 
 # 35. Empty Documents
@@ -1331,7 +1364,7 @@ For example:
 
 ```text
 Embedder → embeddings
-ChromaVectorStore → vector operations
+store/chroma.py → vector operations
 chunk_documents() → chunking
 ```
 
@@ -1372,7 +1405,7 @@ To support a new document type:
 1. Create a loader under:
 
 ```text
-app/rag/loaders/
+app/rag/ingestion/loaders/
 ```
 
 2. Implement the loader interface from:
@@ -1381,15 +1414,16 @@ app/rag/loaders/
 base.py
 ```
 
-3. Add source-type detection if required.
+3. Add source-type detection if required under
+   `app/rag/ingestion/loaders/detector.py`.
 
-4. Register the loader in:
+4. Add the loader to the mapping in:
 
 ```text
 registry.py
 ```
 
-5. The ingestion pipeline will automatically use the loader through the registry.
+5. The ingestion pipeline will select the loader through `get_loader()`.
 
 The chunking, embedding, and vector indexing logic does not need to be duplicated for every file type.
 
@@ -1400,7 +1434,7 @@ The chunking, embedding, and vector indexing logic does not need to be duplicate
 The embedding implementation is isolated in:
 
 ```text
-app/rag/embedder.py
+app/rag/embedding/embedder.py
 ```
 
 Changing the embedding model should primarily affect the `Embedder` configuration/implementation.
@@ -1414,7 +1448,7 @@ Be aware that changing embedding dimensions or model behavior generally requires
 Vector operations are isolated in:
 
 ```text
-app/rag/chroma.py
+app/rag/store/chroma.py
 ```
 
 The ingestion pipeline and RAG service interact with the vector store through its existing methods.
@@ -1428,12 +1462,12 @@ A future vector database change should therefore be localized rather than spread
 LLM communication is isolated in:
 
 ```text
-app/rag/azure_openai.py
+app/rag/generation/llm.py
 ```
 
 The rest of the RAG flow should not need to know Azure-specific implementation details.
 
-The module exposes cached `get_llm()` and `get_vision_llm()` clients.
+The module exposes cached `get_chat_model()` and `get_vision_model()` clients.
 `RAGService` uses `ainvoke()` for complete answers and `astream()` for streaming
 through its composed LangChain chain.
 

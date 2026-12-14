@@ -3,6 +3,7 @@ from collections.abc import Iterable, Iterator
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from app.rag.exceptions import RAGChunkingError, RAGValidationError
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -18,16 +19,16 @@ def chunk_documents(
     """Split documents into chunks and yield them in batches."""
 
     if chunk_size <= 0:
-        raise ValueError("chunk_size must be greater than 0.")
+        raise RAGValidationError()
 
     if chunk_overlap < 0:
-        raise ValueError("chunk_overlap cannot be negative.")
+        raise RAGValidationError()
 
     if chunk_overlap >= chunk_size:
-        raise ValueError("chunk_overlap must be smaller than chunk_size.")
+        raise RAGValidationError()
 
     if batch_size <= 0:
-        raise ValueError("batch_size must be greater than 0.")
+        raise RAGValidationError()
 
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
@@ -48,7 +49,10 @@ def chunk_documents(
             continue
 
         # Split this page independently.
-        chunks = splitter.split_documents([document])
+        try:
+            chunks = splitter.split_documents([document])
+        except Exception as error:
+            raise RAGChunkingError() from error
         source_metadata = document.metadata.copy()
 
         for index, chunk in enumerate(chunks):

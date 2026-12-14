@@ -6,18 +6,25 @@ from langchain_openai import AzureChatOpenAI
 from pydantic import SecretStr
 
 from app.config.settings import settings
+from app.rag.exceptions import RAGConfigurationError
 
 
 def create_chat_model(deployment_name: str) -> AzureChatOpenAI:
     """Create an Azure OpenAI chat model."""
-    return AzureChatOpenAI(
-        azure_endpoint=settings.azure_openai_endpoint,
-        api_key=SecretStr(settings.azure_openai_api_key),
-        azure_deployment=deployment_name,
-        api_version=settings.azure_openai_api_version,
-        timeout=30.0,
-        max_retries=2,
-    )
+    if not deployment_name.strip():
+        raise RAGConfigurationError()
+
+    try:
+        return AzureChatOpenAI(
+            azure_endpoint=settings.azure_openai_endpoint,
+            api_key=SecretStr(settings.azure_openai_api_key),
+            azure_deployment=deployment_name,
+            api_version=settings.azure_openai_api_version,
+            timeout=30.0,
+            max_retries=2,
+        )
+    except Exception as error:
+        raise RAGConfigurationError() from error
 
 
 @lru_cache(maxsize=1)
