@@ -86,11 +86,22 @@ class MessageService:
                 message_data=MessageCreate(content=question),
             )
 
-            generation_result = await self.rag_service.answer(
+            answer_stream = await self.rag_service.stream_answer(
                 question,
                 user_id=str(current_user.id),
             )
-            response_text = generation_result.answer.strip()
+            response_parts: list[str] = []
+
+            async for token in answer_stream.tokens:
+                if token:
+                    response_parts.append(token)
+                    event = {
+                        "type": "token",
+                        "content": token,
+                    }
+                    yield f"data: {json.dumps(event)}\n\n"
+
+            response_text = "".join(response_parts).strip()
 
             if not response_text:
                 raise ValueError("The RAG service returned an empty answer.")
@@ -100,6 +111,17 @@ class MessageService:
                 conversation_id=conversation_id,
                 content=response_text,
             )
+
+            done_event = {
+            "type": "done",
+            "answer": response_text,
+            "sources": [
+                source.model_dump(mode="json")
+                for source in answer_stream.sources
+            ],
+            "has_context": answer_stream.has_context,
+            }
+            yield f"data: {json.dumps(done_event)}\n\n"
         except Exception:
             logger.exception(
                 "Failed to generate a RAG response.",
@@ -115,12 +137,6 @@ class MessageService:
                 },
             }
             yield f"data: {json.dumps(event)}\n\n"
-            return
-
-        for word in response_text.split():
-            yield f"data: {json.dumps({'type': 'token', 'content': word + ' '})}\n\n"
-
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
     async def get_messages_by_conversation_id(
         self,

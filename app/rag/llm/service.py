@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 from app.rag.llm.base import LLMProvider
 
 
@@ -27,3 +29,16 @@ class LLMService:
         result = response
 
         return result
+
+    def stream(
+        self,
+        prompt: str,
+    ) -> AsyncIterator[str]:
+        if not prompt.strip():
+            raise ValueError(
+                "prompt is required.",
+            )
+
+        return self._provider.stream(
+            prompt,
+        )

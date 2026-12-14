@@ -1,6 +1,7 @@
 import unittest
 from collections.abc import Iterator
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -9,15 +10,97 @@ from langchain_core.documents import Document
 from app.exceptions.chat_app_exceptions import DocumentUnsupported
 from app.models.document import DocumentStatus
 from app.rag.chunking.chunker import DocumentChunker
+from app.rag.generation.service import GenerationService
 from app.rag.ingestion.pipeline import IngestionPipeline
 from app.rag.ingestion.service import IngestionService
+from app.rag.models.entities import DocumentChunk, RetrievedChunk
 from app.rag.models.enums import SourceType
+from app.rag.models.results import GenerationResult
 from app.rag.retrieval.retriever import Retriever
+from app.rag.service import RAGService
 from app.rag.vectorstore.chroma import ChromaVectorStore
 from app.services.document import DocumentService
 
 
 class RAGFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rag_answer_returns_structured_source_metadata(self) -> None:
+        document_id = uuid4()
+        retrieved_chunk = RetrievedChunk(
+            chunk=DocumentChunk(
+                id=f"{document_id}:v2:chunk-0",
+                content="Relevant context.",
+                metadata={
+                    "document_id": str(document_id),
+                    "document_version": 2,
+                    "file_name": "guide.pdf",
+                },
+            ),
+            score=0.82,
+            rank=1,
+        )
+        retriever = SimpleNamespace(
+            retrieve=AsyncMock(return_value=[retrieved_chunk]),
+        )
+        generation_service = SimpleNamespace(
+            generate_answer=AsyncMock(
+                return_value=GenerationResult(
+                    answer="Structured answer.",
+                    sources=[retrieved_chunk],
+                ),
+            ),
+        )
+        rag_service = RAGService(
+            retriever=cast(Retriever, retriever),
+            generation_service=cast(GenerationService, generation_service),
+        )
+
+        result = await rag_service.answer(
+            "What does the guide say?",
+            user_id="user-123",
+        )
+
+        self.assertEqual(
+            result.model_dump(mode="json"),
+            {
+                "answer": "Structured answer.",
+                "sources": [
+                    {
+                        "document_id": str(document_id),
+                        "document_version": 2,
+                        "chunk_id": f"{document_id}:v2:chunk-0",
+                        "file_name": "guide.pdf",
+                        "score": 0.82,
+                    },
+                ],
+                "has_context": True,
+            },
+        )
+
+    async def test_rag_answer_marks_empty_retrieval_as_no_context(self) -> None:
+        retriever = SimpleNamespace(
+            retrieve=AsyncMock(return_value=[]),
+        )
+        generation_service = SimpleNamespace(
+            generate_answer=AsyncMock(
+                return_value=GenerationResult(
+                    answer="No relevant context was found.",
+                    sources=[],
+                ),
+            ),
+        )
+        rag_service = RAGService(
+            retriever=cast(Retriever, retriever),
+            generation_service=cast(GenerationService, generation_service),
+        )
+
+        result = await rag_service.answer(
+            "What is in the document?",
+            user_id="user-123",
+        )
+
+        self.assertEqual(result.sources, [])
+        self.assertFalse(result.has_context)
+
     async def test_upload_rejects_images_before_queuing_ingestion(self) -> None:
         with self.assertRaises(DocumentUnsupported):
             DocumentService._validate_file_type(

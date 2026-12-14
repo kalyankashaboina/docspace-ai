@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 from app.rag.llm.service import LLMService
 from app.rag.models.entities import RetrievedChunk
 from app.rag.models.results import GenerationResult
@@ -44,6 +46,31 @@ class GenerationService:
         )
 
         return result
+
+    async def stream_answer(
+        self,
+        question: str,
+        retrieved_chunks: list[RetrievedChunk],
+    ) -> AsyncIterator[str]:
+        normalized_question = question.strip()
+
+        if not normalized_question:
+            raise ValueError(
+                "question is required.",
+            )
+
+        context = self._build_context(
+            retrieved_chunks,
+        )
+        prompt = self._build_prompt(
+            question=normalized_question,
+            context=context,
+        )
+
+        async for token in self._llm_service.stream(
+            prompt,
+        ):
+            yield token
 
     @staticmethod
     def _build_context(

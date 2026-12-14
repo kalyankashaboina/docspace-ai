@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 from langchain_openai import AzureChatOpenAI
 from pydantic import SecretStr
 
-from app.config.settings import Settings
+from app.config.settings import settings
 from app.rag.llm.base import LLMProvider
 
 
@@ -11,7 +13,7 @@ class AzureOpenAILLMProvider(LLMProvider):
     def __init__(
         self,
         *,
-        settings: Settings,
+        settings,
     ) -> None:
         api_key = SecretStr(
             settings.azure_openai_api_key,
@@ -22,7 +24,6 @@ class AzureOpenAILLMProvider(LLMProvider):
             api_key=api_key,
             azure_deployment=settings.azure_openai_deployment,
             api_version=settings.azure_openai_api_version,
-            temperature=0.0,
         )
 
         self._client = client
@@ -47,6 +48,44 @@ class AzureOpenAILLMProvider(LLMProvider):
                 "Azure OpenAI response content must be a string.",
             )
 
-        result = content
+        return content
 
-        return result
+    async def stream(
+        self,
+        prompt: str,
+    ) -> AsyncIterator[str]:
+        if not prompt.strip():
+            raise ValueError(
+                "prompt is required.",
+            )
+
+        async for response_chunk in self._client.astream(
+            prompt,
+        ):
+            content = response_chunk.content
+
+            if not isinstance(content, str):
+                raise TypeError(
+                    "Azure OpenAI response content must be a string.",
+                )
+
+            if content:
+                yield content
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    async def main() -> None:
+        llm_provider = AzureOpenAILLMProvider(
+            settings=settings,
+        )
+
+        response = await llm_provider.generate(
+            "Say hello in one sentence.",
+        )
+
+        print("Azure OpenAI response:")
+        print(response)
+
+    asyncio.run(main())

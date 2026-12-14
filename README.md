@@ -103,6 +103,11 @@ Open:
 | ChromaDB | <http://localhost:8001> | Vector database host port |
 | pgAdmin | <http://localhost:5050> | PostgreSQL administration UI; Compose defaults are `admin@example.com` / `admin123` |
 
+The optional ChromaDB browser UI is disabled by default. To start it explicitly,
+run `podman compose --profile debug up --build`; it is available at
+<http://localhost:8090>. If pulling its GHCR image returns `403 Forbidden`,
+the core application can still run without enabling this profile.
+
 The database and ChromaDB data are stored in named Compose volumes and survive
 container restarts. The pgAdmin defaults are for local development only; change
 them before exposing the service to a network you do not fully trust.
@@ -315,9 +320,18 @@ python -m unittest discover -s tests\unit -p "test_*.py" -v
 ruff check .
 ```
 
-RAG unit tests mock infrastructure. A live integration test additionally
-requires PostgreSQL, ChromaDB, valid Google OAuth configuration, and working
-Azure OpenAI credentials.
+RAG unit tests mock infrastructure. To verify the live Azure OpenAI provider,
+set `RUN_AZURE_OPENAI_INTEGRATION_TESTS=1` and run:
+
+```powershell
+$env:RUN_AZURE_OPENAI_INTEGRATION_TESTS = "1"
+python -m unittest discover -s tests\integration -p "test_*.py" -v
+```
+
+This sends a real greeting request to the configured Azure OpenAI deployment
+and requires valid Azure OpenAI settings in `.env`. It does not require
+PostgreSQL or ChromaDB, and may incur API usage charges. Without the opt-in
+environment variable, the integration test is skipped.
 
 ## Troubleshooting
 

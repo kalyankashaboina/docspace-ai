@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+from app.models.user import User
 from app.schemas.message import MessageCreate
 from app.services.message import MessageService
 
@@ -19,7 +20,11 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
             rag_service=self.rag_service,
         )
         self.conversation_id = uuid4()
-        self.user = SimpleNamespace(id=uuid4())
+        self.user = User(
+            id=uuid4(),
+            name="Test User",
+            email="test@example.com",
+        )
         self.db = AsyncMock()
 
         self.conversation_repository.conversation_by_id.return_value = (
@@ -27,9 +32,14 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_stream_uses_rag_and_persists_both_messages(self) -> None:
-        self.rag_service.answer.return_value = SimpleNamespace(
-            answer="Answer from retrieved context.",
+        async def token_stream():
+            for token in ("Answer", " from", " retrieved", " context."):
+                yield token
+
+        self.rag_service.stream_answer.return_value = SimpleNamespace(
+            tokens=token_stream(),
             sources=[],
+            has_context=True,
         )
 
         events = [
@@ -42,7 +52,7 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
             )
         ]
 
-        self.rag_service.answer.assert_awaited_once_with(
+        self.rag_service.stream_answer.assert_awaited_once_with(
             "What is in the document?",
             user_id=str(self.user.id),
         )
@@ -60,9 +70,17 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decoded_events[0], {"type": "start"})
         self.assertEqual(
             [event["content"] for event in decoded_events if event["type"] == "token"],
-            ["Answer ", "from ", "retrieved ", "context. "],
+            ["Answer", " from", " retrieved", " context."],
         )
-        self.assertEqual(decoded_events[-1], {"type": "done"})
+        self.assertEqual(
+            decoded_events[-1],
+            {
+                "type": "done",
+                "answer": "Answer from retrieved context.",
+                "sources": [],
+                "has_context": True,
+            },
+        )
 
     async def test_empty_question_does_not_call_rag(self) -> None:
         events = [
@@ -75,7 +93,7 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
             )
         ]
 
-        self.rag_service.answer.assert_not_awaited()
+        self.rag_service.stream_answer.assert_not_awaited()
         self.message_repository.create_message.assert_not_awaited()
         self.assertIn('"type": "error"', events[-1])
 

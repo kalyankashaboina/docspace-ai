@@ -46,7 +46,28 @@ services:
 
 
   # ============================================================
+  # ChromaDB Admin UI
+  # Development / Debugging only
+  # ============================================================
+  chromadb-ui:
+    image: timbuchinger/chromadb-ui:latest
+    container_name: ai_chatbot_chromadb_ui
+    restart: unless-stopped
+
+    ports:
+      - "8090:80"
+
+    environment:
+      CHROMA_URL: http://chromadb:8000
+
+    depends_on:
+      chromadb:
+        condition: service_started
+
+
+  # ============================================================
   # pgAdmin
+  # PostgreSQL Development / Debugging UI
   # ============================================================
   pgadmin:
     image: dpage/pgadmin4:latest
@@ -124,7 +145,7 @@ services:
 
 
 # ==============================================================
-# Volumes
+# Persistent Volumes
 # ==============================================================
 volumes:
   postgres_data:

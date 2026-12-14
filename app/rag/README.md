@@ -122,12 +122,16 @@ default embedding function is not used. The default query count is **5 chunks**.
 
 The generation service formats retrieved chunk text with source labels and
 instructs Azure OpenAI to answer from the context without inventing unsupported
-facts. The message streaming endpoint waits for the completed answer, then
-emits it in word-sized SSE `token` events. This is not live model-token
-streaming, and the endpoint does not currently emit citation events.
+facts. The message streaming endpoint uses Azure OpenAI's asynchronous
+`astream()` API and forwards each generated text chunk as an SSE `token` event
+as it arrives. The terminal `done` event includes the complete answer, whether
+retrieval provided context, and source records with document ID/version,
+chunk ID, filename, and retrieval score. Non-streaming callers can use
+`RAGService.answer()` to receive the structured `RAGAnswer` directly.
 
 When no chunks are found, the generation prompt tells the model that no
-relevant context was found and to identify insufficient context.
+relevant context was found and to identify insufficient context; the returned
+answer has an empty `sources` list and `has_context` set to `false`.
 
 ## Configuration
 
@@ -177,8 +181,7 @@ that external services are reachable. To perform a live check:
   first, then checked for current/active status, and older vectors are removed.
   A process failure between vector writes and job completion may require retry
   or operator inspection.
-- The public API does not expose ingestion status, vector-store health, or
-  retrieval scores/citations.
+- The public API does not expose ingestion status or vector-store health.
 - Changing the embedding model requires re-embedding existing documents. A
   Chroma collection must not mix incompatible vector dimensions or embedding
   spaces.
