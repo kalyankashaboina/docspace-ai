@@ -1,0 +1,33 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="5" y1="4" x2="59" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="17" y1="10" x2="46" y2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E0E7FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- App background -->
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#bg)"/>
+
+  <!-- Document -->
+  <path d="M19 11H36L47 22V49C47 51.2 45.2 53 43 53H19C16.8 53 15 51.2 15 49V15C15 12.8 16.8 11 19 11Z"
+        fill="url(#paper)"/>
+
+  <!-- Folded corner -->
+  <path d="M36 11V19C36 21.2 37.8 23 40 23H47L36 11Z"
+        fill="#A5B4FC"/>
+
+  <!-- Document lines -->
+  <path d="M23 30H38M23 36H38M23 42H32"
+        stroke="#6366F1" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- AI spark -->
+  <path d="M48 31L50.2 37.1L56 39.5L50.2 41.8L48 48L45.8 41.8L40 39.5L45.8 37.1L48 31Z"
+        fill="#FDE68A"/>
+  <circle cx="52" cy="27" r="2" fill="#FDE68A"/>
+</svg>

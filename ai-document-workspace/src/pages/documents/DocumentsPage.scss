@@ -1,0 +1,383 @@
+.documents-page {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+.documents-main {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  overflow-y: auto;
+  padding: 32px 36px 48px;
+}
+
+.documents-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 26px;
+  border-bottom: 1px solid var(--settings-border, rgba(128, 128, 128, 0.2));
+
+  > button {
+    flex-shrink: 0;
+  }
+}
+
+.documents-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 26px;
+}
+
+.documents-summary-card {
+  min-width: 0;
+  border-radius: 12px !important;
+
+  .MuiCardContent-root {
+    padding: 18px;
+
+    &:last-child {
+      padding-bottom: 18px;
+    }
+  }
+}
+
+.documents-summary-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+
+  svg {
+    font-size: 20px;
+    color: var(--settings-muted, #858b98);
+  }
+}
+
+.documents-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 24px;
+  padding: 22px 24px;
+  border: 1px dashed var(--settings-border, #d8dce5);
+  border-radius: 12px;
+  background: var(--settings-hover, rgba(128, 128, 128, 0.035));
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+
+  &--active {
+    border-color: #635bff;
+    background: rgba(99, 91, 255, 0.07);
+  }
+}
+
+.documents-dropzone__icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 12px;
+  background: rgba(99, 91, 255, 0.1);
+  color: #635bff;
+
+  svg {
+    font-size: 25px;
+  }
+}
+
+.documents-dropzone__content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.documents-list-section {
+  margin-top: 34px;
+}
+
+.documents-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.documents-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.documents-search {
+  flex: 1;
+  min-width: 220px;
+  max-width: 420px;
+}
+
+.documents-filter-select {
+  width: 170px;
+}
+
+.documents-table-card {
+  overflow: hidden;
+  border-radius: 12px !important;
+}
+
+.documents-table-container {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.documents-table {
+  min-width: 780px;
+
+  .MuiTableCell-head {
+    padding: 14px 18px;
+    background: var(--settings-hover, rgba(128, 128, 128, 0.045));
+    color: var(--settings-muted, #777e8c);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.055em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .MuiTableCell-body {
+    padding: 15px 18px;
+    border-bottom: 1px solid var(--settings-border, rgba(128, 128, 128, 0.15));
+  }
+
+  .MuiTableRow-root:last-child .MuiTableCell-body {
+    border-bottom: 0;
+  }
+}
+
+.documents-file-cell {
+  display: flex;
+  min-width: 210px;
+  align-items: center;
+  gap: 12px;
+}
+
+.documents-file-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid var(--settings-border, rgba(128, 128, 128, 0.2));
+  border-radius: 9px;
+  background: var(--settings-hover, rgba(128, 128, 128, 0.045));
+  color: #635bff;
+
+  svg {
+    font-size: 21px;
+  }
+}
+
+.documents-file-info {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.documents-file-name {
+  overflow: hidden;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.documents-status-cell {
+  display: flex;
+  min-width: 125px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+
+  .MuiChip-root {
+    max-width: 100%;
+    height: 25px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .MuiChip-icon {
+    font-size: 15px;
+  }
+}
+
+.documents-progress {
+  display: flex;
+  width: 110px;
+  align-items: center;
+  gap: 8px;
+
+  .MuiLinearProgress-root {
+    flex: 1;
+    height: 5px;
+    border-radius: 5px;
+  }
+
+  .MuiTypography-root {
+    flex-shrink: 0;
+    font-size: 10px;
+  }
+}
+
+.documents-error-text {
+  cursor: help;
+}
+
+.documents-empty-state {
+  display: flex;
+  min-height: 280px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+
+  > svg {
+    margin-bottom: 4px;
+    color: var(--settings-muted, #858b98);
+    font-size: 42px;
+  }
+}
+
+.documents-dialog-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.documents-detail-file {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.documents-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+
+  > * {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 1200px) {
+  .documents-main {
+    padding-right: 26px;
+    padding-left: 26px;
+  }
+
+  .documents-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .documents-main {
+    height: auto;
+    min-height: 100vh;
+    padding: 24px 18px 36px;
+  }
+
+  .documents-header {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+
+    > button {
+      width: 100%;
+    }
+  }
+
+  .documents-summary {
+    gap: 12px;
+    margin-top: 20px;
+  }
+
+  .documents-dropzone {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px;
+
+    > button {
+      width: 100%;
+    }
+  }
+
+  .documents-dropzone__content {
+    width: 100%;
+  }
+
+  .documents-list-section {
+    margin-top: 28px;
+  }
+
+  .documents-filters {
+    align-items: stretch;
+  }
+
+  .documents-search {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .documents-filter-select {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .documents-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .documents-summary-card .MuiCardContent-root {
+    padding: 15px;
+
+    &:last-child {
+      padding-bottom: 15px;
+    }
+  }
+
+  .documents-filters {
+    flex-direction: column;
+  }
+
+  .documents-filter-select {
+    width: 100%;
+  }
+
+  .documents-detail-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+}
