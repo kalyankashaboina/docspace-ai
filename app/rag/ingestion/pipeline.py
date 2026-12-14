@@ -7,12 +7,14 @@ from pathlib import Path
 from uuid import UUID
 
 from langchain_core.documents import Document
+from langchain_core.language_models import BaseChatModel
 
 from app.models.ingestion_job import IngestionStage
 from app.rag.embedding.embedder import embed_documents
 from app.rag.exceptions import RAGValidationError
 from app.rag.ingestion.chunker import chunk_documents
 from app.rag.ingestion.loaders.detector import detect_source_type
+from app.rag.ingestion.loaders.image import ImageLoader
 from app.rag.ingestion.loaders.registry import get_loader
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
@@ -53,6 +55,7 @@ class IngestionPipeline:
         metadata: dict[str, object] | None = None,
         progress_callback: ProgressCallback | None = None,
         stage_callback: StageCallback | None = None,
+        vision_model: BaseChatModel | None = None,
     ) -> int:
         """Load, chunk, embed, and index a user-owned document."""
 
@@ -85,12 +88,13 @@ class IngestionPipeline:
         )
 
         # Load image documents.
-        if source_type == SourceType.IMAGE:
+        if source_type == SourceType.IMAGE and isinstance(loader, ImageLoader):
             documents = iter(
                 await asyncio.to_thread(
                     loader.load,
                     source,
                     metadata=source_metadata,
+                    llm=vision_model,
                 )
             )
 

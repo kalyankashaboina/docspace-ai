@@ -147,3 +147,13 @@ class Document(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    @property
+    def ingestion_status(self) -> str:
+        if not self.ingestion_jobs:
+            return "completed"
+        latest_job = max(
+            self.ingestion_jobs,
+            key=lambda job: job.created_at,
+        )
+        return latest_job.status

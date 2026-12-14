@@ -13,9 +13,13 @@ from app.models.ingestion_job import (
     IngestionJobStatus,
     IngestionStage,
 )
+from app.rag.ingestion.loaders.detector import detect_source_type
 from app.rag.ingestion.pipeline import IngestionPipeline
+from app.rag.models.enums import SourceType
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
+from app.repositories.provider_config import UserProviderConfigRepository
+from app.services.provider_config import UserProviderConfigService
 from app.storage.document_files import resolve_document_file_path
 
 logger = logging.getLogger(__name__)
@@ -107,6 +111,7 @@ class IngestionWorker:
 
         try:
             document_data: DocumentIngestionData | None
+            vision_model = None
 
             # Fetch document details in a short-lived session.
             async with self.session_factory() as session:
@@ -136,6 +141,17 @@ class IngestionWorker:
                         "document_version": document.version,
                         "user_id": str(document.user_id),
                     }
+                    if (
+                        detect_source_type(
+                            filename=document.original_filename,
+                            mime_type=document.mime_type,
+                            source=document.storage_path,
+                        )
+                        == SourceType.IMAGE
+                    ):
+                        vision_model = await UserProviderConfigService(
+                            UserProviderConfigRepository()
+                        ).get_chat_model(session, document.user_id)
                     skip_reason = ""
 
             if document_data is None:
@@ -237,6 +253,7 @@ class IngestionWorker:
                 metadata=metadata,
                 progress_callback=save_progress,
                 stage_callback=track_stage,
+                vision_model=vision_model,
             )
 
             # Mark completion in a short-lived transaction.

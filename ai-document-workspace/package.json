@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --config vite.config.ts --mode local",
+    "dev": "vite --config vite.config.ts --mode development",
     "build": "tsc -b && vite build --config vite.prod.config.ts --mode production",
     "preview": "vite preview --config vite.prod.config.ts",
     "lint": "eslint .",

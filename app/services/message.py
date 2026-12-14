@@ -2,9 +2,14 @@ import json
 from collections.abc import AsyncGenerator
 from uuid import UUID
 
+from langchain_openai import AzureChatOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.exceptions.chat_app_exceptions import ConversationNotFound, MessageNotFound
+from app.exceptions.chat_app_exceptions import (
+    ConversationNotFound,
+    MessageNotFound,
+    ProviderConfigurationRequired,
+)
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
@@ -12,7 +17,9 @@ from app.rag.rag_service import RAGService
 from app.repositories.conversation import ConversationRepository
 from app.repositories.document import DocumentRepository
 from app.repositories.message import MessageRepository
+from app.repositories.provider_config import UserProviderConfigRepository
 from app.schemas.message import MessageCreate, MessageUpdate
+from app.services.provider_config import UserProviderConfigService
 from app.utils import get_logger
 
 logger = get_logger(__name__)
@@ -27,7 +34,9 @@ class MessageService:
         self.message_repo = message_repo
         self.conversation_repo = conversation_repo
         self.document_repo = DocumentRepository()
-        self._rag_service = RAGService()
+        self.provider_config_service = UserProviderConfigService(
+            UserProviderConfigRepository()
+        )
 
     async def create_message(
         self,
@@ -59,6 +68,8 @@ class MessageService:
         current_user: User,
         conversation_id: UUID,
         message_data: MessageCreate,
+        *,
+        llm: AzureChatOpenAI,
     ) -> AsyncGenerator[str, None]:
         conversation = await self.conversation_repo.conversation_by_id(
             db=db,
@@ -100,7 +111,8 @@ class MessageService:
                 message_data=MessageCreate(content=question),
             )
 
-            answer_stream = await self._rag_service.stream_answer(
+            rag_service = RAGService(llm=llm)
+            answer_stream = await rag_service.stream_answer(
                 question,
                 user_id=str(current_user.id),
                 document_ids=document_ids,
@@ -160,6 +172,19 @@ class MessageService:
             }
 
             yield f"data: {json.dumps(error_event)}\n\n"
+
+    async def require_chat_model(
+        self,
+        db: AsyncSession,
+        current_user: User,
+    ) -> AzureChatOpenAI:
+        model = await self.provider_config_service.get_chat_model(
+            db,
+            current_user.id,
+        )
+        if model is None:
+            raise ProviderConfigurationRequired()
+        return model
 
     async def get_messages_by_conversation_id(
         self,

@@ -8,12 +8,12 @@ from app.config.database import database
 from app.config.settings import settings
 from app.exceptions.chat_app_exceptions import AppException
 from app.middleware.logging_middleware import logger_middleware
-
-# from app.routers.artifact import router as artifact_router
+from app.routers.artifact import router as artifact_router
 from app.routers.auth import router as auth
 from app.routers.conversation import router as conversation_router
 from app.routers.document import router as document_router
 from app.routers.message import router as message_router
+from app.routers.template import router as template_router
 from app.routers.user import router as user_router
 
 
@@ -53,7 +53,8 @@ app.include_router(conversation_router)
 app.include_router(message_router)
 app.include_router(auth)
 app.include_router(document_router)
-# app.include_router(artifact_router)
+app.include_router(artifact_router)
+app.include_router(template_router)
 
 
 @app.exception_handler(AppException)

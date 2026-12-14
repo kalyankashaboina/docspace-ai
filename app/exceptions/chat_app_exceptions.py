@@ -48,6 +48,14 @@ class MessageDeleteFailed(AppException):
     detail = "Message deletion failed"
 
 
+class ProviderConfigurationRequired(AppException):
+    status_code = 409
+    detail = (
+        "Configure your Azure OpenAI credentials with PUT /user/provider "
+        "before starting an AI chat."
+    )
+
+
 class NotImplementedAppException(AppException):
     status_code = 501
     detail = "This feature is not implemented yet"
@@ -102,6 +110,21 @@ class ArtifactFileNotFound(AppException):
 class ArtifactEmpty(AppException):
     status_code = 400
     detail = "Artifact file is empty"
+
+
+class ArtifactUnsupported(AppException):
+    status_code = 415
+    detail = "Generated artifact file type is not supported"
+
+
+class ArtifactTooLarge(AppException):
+    status_code = 413
+    detail = "Generated artifacts cannot exceed 20 MB"
+
+
+class TemplateNotFound(AppException):
+    status_code = 404
+    detail = "Template not found"
 
 
 class DocumentArchived(AppException):

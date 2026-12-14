@@ -35,11 +35,13 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     frontend_url: str = "http://localhost:3000"
-    azure_openai_endpoint: str
-    azure_openai_api_key: str
-    azure_openai_deployment: str
+    azure_openai_endpoint: str | None = None
+    azure_openai_api_key: str | None = None
+    azure_openai_deployment: str | None = None
     azure_openai_vision_deployment: str | None = None
-    azure_openai_api_version: str
+    azure_openai_api_version: str = "2024-10-21"
+
+    byok_encryption_key: str | None = None
 
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     vector_store_backend: VectorStoreBackend = VectorStoreBackend.qdrant

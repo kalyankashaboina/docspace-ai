@@ -1,8 +1,11 @@
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import pytest
+
+from app.exceptions.chat_app_exceptions import ProviderConfigurationRequired
 from app.rag.retrieval import retrieval
 from app.schemas.message import MessageCreate
 from app.services import message as message_module
@@ -64,7 +67,7 @@ def test_stream_message_saves_user_and_assistant_messages(
             has_context=True,
         )
     )
-    monkeypatch.setattr(message_module, "RAGService", lambda: rag_service)
+    monkeypatch.setattr(message_module, "RAGService", lambda **_kwargs: rag_service)
     monkeypatch.setattr(
         message_module,
         "DocumentRepository",
@@ -75,6 +78,7 @@ def test_stream_message_saves_user_and_assistant_messages(
         message_repo=message_repo,
         conversation_repo=conversation_repo,
     )
+    service.provider_config_service.get_chat_model = AsyncMock(return_value=MagicMock())
 
     async def collect_events() -> list[str]:
         return [
@@ -84,6 +88,7 @@ def test_stream_message_saves_user_and_assistant_messages(
                 current_user=current_user,
                 conversation_id=conversation_id,
                 message_data=MessageCreate(content="Find information"),
+                llm=MagicMock(),
             )
         ]
 
@@ -100,3 +105,18 @@ def test_stream_message_saves_user_and_assistant_messages(
         content="Generated answer",
     )
     assert any('"type": "done"' in event for event in events)
+
+
+def test_chat_requires_provider_configuration_before_streaming() -> None:
+    current_user = SimpleNamespace(id=uuid4())
+    service = MessageService(
+        message_repo=MagicMock(),
+        conversation_repo=MagicMock(),
+    )
+    service.provider_config_service.get_chat_model = AsyncMock(return_value=None)
+
+    async def require_chat_model() -> None:
+        await service.require_chat_model(MagicMock(), current_user)
+
+    with pytest.raises(ProviderConfigurationRequired):
+        asyncio.run(require_chat_model())

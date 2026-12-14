@@ -1,10 +1,12 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
 from app.dependencies.auth import get_current_user
+from app.exceptions.chat_app_exceptions import DocumentFileNotFound
 from app.models.user import User
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
@@ -16,6 +18,7 @@ from app.schemas.document import (
 )
 from app.schemas.response import ApiResponse, ResponseStatus
 from app.services.document import DocumentService
+from app.storage.document_files import resolve_document_file_path
 
 router = APIRouter(
     prefix="/documents",
@@ -105,6 +108,30 @@ async def get_document(
         message="Document fetched successfully.",
         status=ResponseStatus.SUCCESS,
         data=DocumentResponse.model_validate(document),
+    )
+
+
+@router.get("/{document_id}/download")
+async def download_document(
+    document_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    service: DocumentService = Depends(get_document_service),
+) -> FileResponse:
+    document = await service.get_document(
+        db=db,
+        current_user=current_user,
+        document_id=document_id,
+    )
+    if not document.storage_path:
+        raise DocumentFileNotFound()
+    file_path = resolve_document_file_path(document.storage_path)
+    if not file_path.is_file():
+        raise DocumentFileNotFound()
+    return FileResponse(
+        str(file_path),
+        filename=document.original_filename or document.name,
+        media_type=document.mime_type or "application/octet-stream",
     )
 
 

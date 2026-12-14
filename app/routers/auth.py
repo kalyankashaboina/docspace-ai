@@ -23,6 +23,10 @@ from app.exceptions.chat_app_exceptions import (
 from app.models.user import User
 from app.repositories.auth import AuthRepo
 from app.services.auth import AuthService, GoogleUserInfo
+from app.services.provider_config import (
+    UserProviderConfigService,
+    get_provider_config_service,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -176,11 +180,15 @@ async def google_callback(
 @router.get("/me")
 async def get_me(
     current_user: User = Depends(get_current_user),
-) -> dict[str, str]:
+    provider_service: UserProviderConfigService = Depends(get_provider_config_service),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str | bool]:
+    provider_config = await provider_service.get(db, current_user.id)
     return {
         "id": str(current_user.id),
         "name": current_user.name,
         "email": current_user.email,
+        "has_byok": provider_config is not None,
     }
 
 

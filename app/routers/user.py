@@ -4,9 +4,20 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
+from app.dependencies.auth import get_current_user
+from app.models.user import User
 from app.repositories.user import UserRepo
+from app.schemas.provider_config import (
+    ProviderConfigResponse,
+    ProviderConfigUpdate,
+)
 from app.schemas.response import ApiResponse, ResponseStatus
 from app.schemas.users import UserCreate, UserResponse, UserUpdate
+from app.services.provider_config import (
+    UserProviderConfigService,
+    get_provider_config_service,
+    provider_config_response,
+)
 from app.services.user import UserService
 
 router = APIRouter(prefix="/user", tags=["User"])
@@ -17,6 +28,54 @@ def get_user_service():
     service = UserService(repo)
     return service
 
+
+@router.get("/provider", response_model=ApiResponse[ProviderConfigResponse | None])
+async def get_provider_config(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    service: UserProviderConfigService = Depends(get_provider_config_service),
+) -> ApiResponse[ProviderConfigResponse | None]:
+    config = await service.get(db, current_user.id)
+    data = provider_config_response(config)
+    if data is not None:
+        data = ProviderConfigResponse.model_validate(data)
+
+    return ApiResponse(
+        message="Provider configuration fetched successfully.",
+        status=ResponseStatus.SUCCESS,
+        data=data,
+    )
+
+@router.put("/provider", response_model=ApiResponse[ProviderConfigResponse])
+async def save_provider_config(
+    payload: ProviderConfigUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    service: UserProviderConfigService = Depends(get_provider_config_service),
+) -> ApiResponse[ProviderConfigResponse]:
+    config = await service.save(db, current_user.id, payload)
+    data = provider_config_response(config)
+    data = ProviderConfigResponse.model_validate(data)
+
+    return ApiResponse(
+        message="Provider configuration saved successfully.",
+        status=ResponseStatus.SUCCESS,
+        data=data,
+    )
+
+
+@router.delete("/provider", response_model=ApiResponse[bool])
+async def delete_provider_config(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    service: UserProviderConfigService = Depends(get_provider_config_service),
+) -> ApiResponse[bool]:
+    deleted = await service.delete(db, current_user.id)
+    return ApiResponse(
+        message="Provider configuration removed successfully.",
+        status=ResponseStatus.SUCCESS,
+        data=deleted,
+    )
 
 @router.get("/", response_model=ApiResponse[list[UserResponse]])
 async def get_users(

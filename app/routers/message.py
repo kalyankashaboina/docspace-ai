@@ -37,12 +37,14 @@ async def stream_message(
     current_user: User = Depends(get_current_user),
     service: MessageService = Depends(get_message_service),
 ):
+    llm = await service.require_chat_model(db, current_user)
     return StreamingResponse(
         service.stream_message(
             db=db,
             current_user=current_user,
             conversation_id=conversation_id,
             message_data=message_data,
+            llm=llm,
         ),
         media_type="text/event-stream",
     )

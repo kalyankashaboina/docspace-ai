@@ -197,6 +197,25 @@ or remove the variable to use the regular Azure deployment.
 
 Do not commit `.env` to Git.
 
+## User-provided Azure OpenAI credentials
+
+Users can save an Azure OpenAI endpoint, deployment, API version, and API key
+from Provider Setup or Settings. The API key is authenticated-encrypted with
+Fernet before it is stored in PostgreSQL. Configure a separate
+`BYOK_ENCRYPTION_KEY` in the API and worker environments; generate it with the
+command shown in `.env.example`, and keep it outside the database and source
+control. Changing or losing this key makes saved user credentials
+undecryptable. The API never returns the key; deleting the configuration
+removes it. Chat requests require a saved user configuration and return a
+clear conflict response when it is missing; the frontend directs the user to
+provider setup. They do not fall back to the application-level Azure key.
+
+Apply the database migration after deploying this change:
+
+```powershell
+uv run alembic upgrade head
+```
+
 ---
 
 # 7. Important Docker Networking Note

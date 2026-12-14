@@ -2,6 +2,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.document import Document, DocumentStatus
 
@@ -61,6 +62,7 @@ class DocumentRepository:
     ) -> list[Document]:
         statement = (
             select(Document)
+            .options(selectinload(Document.ingestion_jobs))
             .where(Document.user_id == user_id)
             .order_by(Document.created_at.desc())
         )

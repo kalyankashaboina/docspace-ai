@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.documents import Document
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from PIL import Image, ImageOps
 
@@ -38,6 +39,7 @@ class ImageLoader(BaseLoader):
         source: str | Path,
         *,
         metadata: dict[str, object] | None = None,
+        llm: BaseChatModel | None = None,
     ) -> list[Document]:
         path = self._validate_source(source)
         image_urls: list[str] = []
@@ -106,7 +108,7 @@ class ImageLoader(BaseLoader):
         )
 
         try:
-            response = get_vision_model().invoke(
+            response = (llm or get_vision_model()).invoke(
                 [HumanMessage(content=message_content)]
             )
         except Exception as error:
@@ -136,8 +138,9 @@ class ImageLoader(BaseLoader):
         source: str | Path,
         *,
         metadata: dict[str, object] | None = None,
+        llm: BaseChatModel | None = None,
     ) -> Iterator[Document]:
-        yield from self.load(source, metadata=metadata)
+        yield from self.load(source, metadata=metadata, llm=llm)
 
     @staticmethod
     def _validate_source(

@@ -5,6 +5,8 @@ from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from langchain_core.language_models import BaseChatModel
+
 from app.rag.exceptions import (
     RAGGenerationError,
     RAGRetrievalError,
@@ -19,8 +21,8 @@ from app.rag.retrieval.retrieval import retrieve_chunks
 class RAGService:
     """Coordinate retrieval and answer generation."""
 
-    def __init__(self) -> None:
-        self.generation_chain = build_rag_chain()
+    def __init__(self, *, llm: BaseChatModel | None = None) -> None:
+        self.generation_chain = build_rag_chain(llm=llm)
 
     async def answer(
         self,
