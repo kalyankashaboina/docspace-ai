@@ -1,0 +1,52 @@
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    database_url: str
+    database_type: str
+    database_name: str
+
+    smtp_host: str
+    smtp_port: int
+    smtp_username: str
+    smtp_password: str
+    smtp_from_email: str
+
+    environment: str | None = None
+
+    google_client_id: str
+    google_client_secret: str
+    google_redirect_uri: str
+
+    jwt_secret: str
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 24 * 7
+
+    cookie_name: str = "access_token"
+    cookie_secure: bool = False
+    cookie_httponly: bool = True
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+
+    frontend_url: str = "http://localhost:3000"
+    azure_openai_endpoint: str
+    azure_openai_api_key: str
+    azure_openai_deployment: str
+    azure_openai_api_version: str
+
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    chroma_host: str
+    chroma_port: int
+    chroma_collection_name: str = "documents"
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+
+# Pydantic Settings loads these values from .env/environment.
+settings = Settings()  # pyright: ignore[reportCallIssue]
