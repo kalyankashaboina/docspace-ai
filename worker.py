@@ -7,6 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from app.config.database import database
+from app.config.settings import settings
 from app.rag.ingestion.pipeline import IngestionPipeline
 from app.rag.store import vector_database
 from app.repositories.document import DocumentRepository
@@ -29,6 +30,7 @@ class WorkerHealthHandler(BaseHTTPRequestHandler):
             {
                 "status": "ready" if ready else "starting",
                 "service": "worker",
+                "version": settings.app_version,
             }
         ).encode()
         self.send_response(200 if ready else 503)

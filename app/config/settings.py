@@ -8,6 +8,7 @@ from app.config.constants import UPLOADS_DIR, VectorStoreBackend
 
 
 class Settings(BaseSettings):
+    app_version: str = "unknown"
     database_url: str
     database_type: str
     database_name: str

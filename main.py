@@ -1,7 +1,7 @@
 import json
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -106,23 +106,28 @@ def root() -> dict[str, str]:
 
 
 @app.get("/health")
-async def health_api() -> dict[str, str]:
+async def health_api(response: Response) -> dict[str, str]:
     res = await database.db_health()
 
     if res:
         try:
             await vector_database.health_check()
         except ConnectionError:
+            response.status_code = 503
             return {
                 "message": "Vector database unhealthy",
                 "status": "error",
+                "version": settings.app_version,
             }
         return {
             "message": "Database and vector store healthy",
             "status": "ok",
+            "version": settings.app_version,
         }
 
+    response.status_code = 503
     return {
         "message": "Database unhealthy",
         "status": "error",
+        "version": settings.app_version,
     }

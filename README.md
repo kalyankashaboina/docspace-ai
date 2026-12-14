@@ -93,6 +93,64 @@ For Docker Compose, the default `/api` frontend URL uses the Vite proxy to the
 local API container. Set `VITE_API_BASE_URL` only when intentionally using a
 different API endpoint.
 
+## Deploy with Vercel, Docker Hub, and Render
+
+The deployment flow is:
+
+1. Connect the personal GitHub repository to Vercel. Set the project root to
+   `ai-document-workspace`; `vercel.json` configures the Vite build and
+   client-side route fallback. Set `VITE_API_BASE_URL` to the public Render API
+   URL in the Vercel production environment. Vercel then deploys frontend
+   changes from `main`.
+2. GitHub Actions runs backend tests/lint and frontend type-check/lint/build on
+   pull requests and pushes to `main`.
+3. After checks pass on `main`, the workflow builds the backend Docker image
+   and pushes separate API and worker images to Docker Hub, tagged `latest`
+   and with the commit SHA.
+4. When Render deployment is enabled, the workflow triggers the Render API
+   deploy hook, waits for `/health` to report the new commit as healthy, then
+   deploys and verifies the ingestion worker.
+
+### One-time setup
+
+1. Create Docker Hub repositories named `docspace-ai-api` and
+    `docspace-ai-worker`. If they are private, add Docker Hub pull credentials
+    in Render's workspace settings.
+2. In Render, create an image-backed **Web Service** using
+    `docker.io/<DOCKERHUB_USERNAME>/docspace-ai-api:latest`. Use `/health` for
+    its health check. The image's default command runs Alembic migrations
+    before starting Uvicorn on Render's `PORT`; its health response includes
+    the running image's commit version.
+3. Create a second image-backed **Web Service** using
+    `docker.io/<DOCKERHUB_USERNAME>/docspace-ai-worker:latest`, set its Docker
+    command to `python worker.py`, and use `/health` for its health check. This
+    service exposes only the worker's readiness endpoint; other paths return
+    404. The worker readiness health server returns `starting` until its
+    database and vector store connections are ready, then reports its commit
+    version. Configure both services with the backend environment values
+    described below. Initially deploy the API first, verify it is healthy, and
+    then start the worker.
+4. Add these GitHub repository secrets: `DOCKERHUB_USERNAME`,
+   `DOCKERHUB_TOKEN`, `RENDER_API_DEPLOY_HOOK_URL`, and
+   `RENDER_WORKER_DEPLOY_HOOK_URL`. Add `RENDER_API_URL` as a repository
+   variables `RENDER_API_URL` and `RENDER_WORKER_URL`. After creating both Render services
+   and adding their deploy hooks, set the `RENDER_DEPLOY_ENABLED` repository
+   variable to `true`. If the images must be bootstrapped first, leave this
+   variable unset for the first push; then create the Render services and run
+   the workflow manually on `main`.
+
+### Production configuration
+
+Set the API and worker environment variables in Render from `.env.example`,
+using deployed PostgreSQL and Qdrant URLs. Configure Cloudinary or a persistent
+disk for uploaded documents; Render's default filesystem is ephemeral. For the
+separate Vercel and Render domains, set `COOKIE_SECURE=true` and
+`COOKIE_SAMESITE=none`. Set `FRONTEND_URL` and `CORS_ALLOWED_ORIGINS` to the
+Vercel production origin (and any intentional preview origins), and register
+`GOOGLE_REDIRECT_URI` as
+`https://<render-api-host>/auth/google/callback` in the Google OAuth client.
+Do not put production credentials or deploy-hook URLs in the repository.
+
 ## Checks
 
 ```powershell

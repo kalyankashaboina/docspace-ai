@@ -12,6 +12,7 @@ __pycache__/
 # Git
 .git/
 .gitignore
+.github/
 
 # Environment files
 .env
@@ -23,6 +24,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
+tests/
 htmlcov/
 
 # IDE

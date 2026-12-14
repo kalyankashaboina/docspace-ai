@@ -5,8 +5,8 @@ name: rag-standalone
 x-backend: &backend
   build:
     context: .
-    dockerfile: Dockerfile
-  image: rag-standalone-backend:dev
+    dockerfile: Dockerfile.api
+  image: rag-standalone-api:dev
 
 
 services:
@@ -118,6 +118,10 @@ services:
 
   worker:
     <<: *backend
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    image: rag-standalone-worker:dev
 
     container_name: rag_standalone_worker
     restart: unless-stopped
