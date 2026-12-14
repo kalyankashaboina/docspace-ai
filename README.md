@@ -786,12 +786,18 @@ Stores application/business data such as:
 
 ```text
 users
-documents
+document metadata and storage paths
 document versions
 ingestion jobs
 messages
 other relational data
 ```
+
+Uploaded document files are stored under the Git-ignored `uploads/` directory,
+shared by the API and ingestion worker. The worker reads the original file from
+this directory when indexing it; document bytes are not written to PostgreSQL
+for new uploads. On startup, the worker moves older database-stored uploads to
+this directory and clears their legacy database file data.
 
 ### ChromaDB
 

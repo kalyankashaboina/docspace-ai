@@ -3,14 +3,11 @@ from __future__ import annotations
 import asyncio
 from functools import lru_cache
 from typing import Any
-from app.config.settings import settings
 
 from langchain_chroma import Chroma
 
-from app.rag.models.entities import (
-    DocumentChunk,
-    RetrievedChunk,
-)
+from app.config.settings import settings
+from app.rag.models.entities import DocumentChunk, RetrievedChunk
 
 
 class ChromaVectorStore:
@@ -27,233 +24,186 @@ class ChromaVectorStore:
             port=port,
         )
 
-    async def save_chunks(
+    async def upsert_chunks(
         self,
         chunks: list[DocumentChunk],
         embeddings: list[list[float]],
     ) -> None:
-        self._validate_save_input(
-            chunks=chunks,
-            embeddings=embeddings,
-        )
+        self._validate_chunks(chunks, embeddings)
 
         if not chunks:
             return
 
-        ids: list[str] = []
-        documents: list[str] = []
-        metadatas: list[dict[str, Any]] = []
-
-        for chunk in chunks:
-            ids.append(chunk.id)
-            documents.append(chunk.content)
-
-            metadatas.append(
-                self._prepare_metadata(
-                    chunk.metadata,
-                ),
-            )
-
         await asyncio.to_thread(
             self._store._collection.upsert,
-            ids=ids,
-            documents=documents,
+            ids=[chunk.id for chunk in chunks],
+            documents=[chunk.content for chunk in chunks],
             embeddings=embeddings,
-            metadatas=metadatas,
+            metadatas=[
+                self._clean_metadata(chunk.metadata)
+                for chunk in chunks
+            ],
         )
 
     async def search(
         self,
-        query_embedding: list[float],
+        embedding: list[float],
         *,
         top_k: int,
         filters: dict[str, object] | None = None,
     ) -> list[RetrievedChunk]:
-        if not query_embedding:
+        if top_k <= 0:
+            raise ValueError("top_k must be greater than zero")
+
+        if not embedding:
             return []
 
-        if top_k <= 0:
-            raise ValueError(
-                "top_k must be greater than zero.",
-            )
-
-        search_kwargs: dict[str, Any] = {
-            "query_embeddings": [query_embedding],
+        query_args: dict[str, Any] = {
+            "query_embeddings": [embedding],
             "n_results": top_k,
         }
 
         if filters:
-            search_kwargs["where"] = self._build_where_filter(
-                filters,
-            )
+            query_args["where"] = self._build_filter(filters)
 
         response = await asyncio.to_thread(
             self._store._collection.query,
-            **search_kwargs,
+            **query_args,
         )
 
-        return self._convert_query_response(
-            response,
-        )
+        return self._parse_results(response)
 
     async def delete_document(
         self,
         document_id: str,
     ) -> None:
-        if not document_id:
-            raise ValueError(
-                "document_id is required.",
-            )
+        self._validate_document_id(document_id)
 
-        await asyncio.to_thread(
-            self._store._collection.delete,
-            where={
-                "document_id": document_id,
-            },
-        )
+        await self._delete({
+            "document_id": document_id,
+        })
 
-    async def delete_document_version(
+    async def delete_version(
         self,
         document_id: str,
-        document_version: int,
+        version: int,
     ) -> None:
-        if not document_id:
-            raise ValueError(
-                "document_id is required.",
-            )
+        self._validate_document_id(document_id)
+        self._validate_version(version)
 
-        if document_version <= 0:
-            raise ValueError(
-                "document_version must be greater than zero.",
-            )
+        await self._delete({
+            "$and": [
+                {"document_id": document_id},
+                {"document_version": version},
+            ],
+        })
 
-        await asyncio.to_thread(
-            self._store._collection.delete,
-            where={
-                "$and": [
-                    {
-                        "document_id": document_id,
-                    },
-                    {
-                        "document_version": document_version,
-                    },
-                ],
-            },
-        )
-
-    async def delete_obsolete_document_versions(
+    async def delete_old_versions(
         self,
         document_id: str,
         current_version: int,
     ) -> None:
-        if not document_id:
-            raise ValueError(
-                "document_id is required.",
-            )
+        self._validate_document_id(document_id)
+        self._validate_version(current_version)
 
-        if current_version <= 0:
-            raise ValueError(
-                "current_version must be greater than zero.",
-            )
+        await self._delete({
+            "$and": [
+                {"document_id": document_id},
+                {
+                    "document_version": {
+                        "$lt": current_version,
+                    },
+                },
+            ],
+        })
 
+    async def _delete(
+        self,
+        filters: dict[str, Any],
+    ) -> None:
         await asyncio.to_thread(
             self._store._collection.delete,
-            where={
-                "$and": [
-                    {
-                        "document_id": document_id,
-                    },
-                    {
-                        "document_version": {
-                            "$lt": current_version,
-                        },
-                    },
-                ],
-            },
+            where=filters,
         )
 
     @staticmethod
-    def _validate_save_input(
-        *,
+    def _validate_document_id(document_id: str) -> None:
+        if not document_id:
+            raise ValueError("document_id is required")
+
+    @staticmethod
+    def _validate_version(version: int) -> None:
+        if version <= 0:
+            raise ValueError("version must be greater than zero")
+
+    @staticmethod
+    def _validate_chunks(
         chunks: list[DocumentChunk],
         embeddings: list[list[float]],
     ) -> None:
         if len(chunks) != len(embeddings):
             raise ValueError(
-                "The number of chunks must match the number of embeddings.",
+                "The number of chunks must match the number of embeddings"
             )
 
         for index, chunk in enumerate(chunks):
             if not chunk.id:
                 raise ValueError(
-                    f"Chunk at index {index} has an empty id.",
+                    f"Chunk at index {index} has an empty id"
                 )
 
             if not chunk.content.strip():
                 raise ValueError(
-                    f"Chunk at index {index} has empty content.",
+                    f"Chunk at index {index} has empty content"
                 )
 
         for index, embedding in enumerate(embeddings):
             if not embedding:
                 raise ValueError(
-                    f"Embedding at index {index} is empty.",
+                    f"Embedding at index {index} is empty"
                 )
 
     @staticmethod
-    def _prepare_metadata(
+    def _clean_metadata(
         metadata: dict[str, Any],
     ) -> dict[str, Any]:
-        result: dict[str, Any] = {}
+        cleaned: dict[str, Any] = {}
 
         for key, value in metadata.items():
             if value is None:
                 continue
 
-            if isinstance(
-                value,
-                (str, int, float, bool),
-            ):
-                result[key] = value
-                continue
+            if isinstance(value, (str, int, float, bool)):
+                cleaned[key] = value
+            else:
+                cleaned[key] = str(value)
 
-            result[key] = str(value)
-
-        return result
+        return cleaned
 
     @staticmethod
-    def _build_where_filter(
+    def _build_filter(
         filters: dict[str, object],
     ) -> dict[str, Any]:
-        if not filters:
-            return {}
-
         conditions: list[dict[str, Any]] = []
 
         for key, value in filters.items():
-            if not isinstance(
-                value,
-                (str, int, float, bool),
-            ):
+            if not isinstance(value, (str, int, float, bool)):
                 raise ValueError(
-                    f"Unsupported filter value for '{key}'.",
+                    f"Unsupported filter value for '{key}'"
                 )
 
-            conditions.append(
-                {
-                    key: value,
-                },
-            )
+            conditions.append({key: value})
+
+        if not conditions:
+            return {}
 
         if len(conditions) == 1:
             return conditions[0]
 
-        return {
-            "$and": conditions,
-        }
+        return {"$and": conditions}
 
     @staticmethod
-    def _convert_query_response(
+    def _parse_results(
         response: dict[str, Any],
     ) -> list[RetrievedChunk]:
         documents = response.get("documents") or [[]]
@@ -261,43 +211,32 @@ class ChromaVectorStore:
         ids = response.get("ids") or [[]]
         distances = response.get("distances") or [[]]
 
-        retrieved_documents = documents[0]
-        retrieved_metadatas = metadatas[0]
-        retrieved_ids = ids[0]
-        retrieved_distances = distances[0]
+        contents = documents[0]
+        metadata_list = metadatas[0]
+        chunk_ids = ids[0]
+        distance_list = distances[0]
 
         results: list[RetrievedChunk] = []
 
-        for index, content in enumerate(
-            retrieved_documents,
-        ):
-            if index >= len(retrieved_ids):
+        for index, content in enumerate(contents):
+            if index >= len(chunk_ids):
                 break
 
-            metadata: dict[str, Any] = {}
-
-            if index < len(retrieved_metadatas):
-                metadata = dict(
-                    retrieved_metadatas[index] or {},
-                )
-
-            chunk_id = str(
-                retrieved_ids[index],
+            metadata = (
+                dict(metadata_list[index] or {})
+                if index < len(metadata_list)
+                else {}
             )
 
-            distance = 0.0
-
-            if index < len(retrieved_distances):
-                distance = float(
-                    retrieved_distances[index],
-                )
-
-            similarity_score = 1.0 / (
-                1.0 + max(distance, 0.0)
+            distance = (
+                float(distance_list[index])
+                if index < len(distance_list)
+                    and distance_list[index] is not None
+                else 0.0
             )
 
             chunk = DocumentChunk(
-                id=chunk_id,
+                id=str(chunk_ids[index]),
                 content=content,
                 metadata=metadata,
             )
@@ -305,10 +244,10 @@ class ChromaVectorStore:
             results.append(
                 RetrievedChunk(
                     chunk=chunk,
-                    score=similarity_score,
+                    score=1.0 / (1.0 + max(distance, 0.0)),
                     rank=index + 1,
                     retrieval_method="vector",
-                ),
+                )
             )
 
         return results

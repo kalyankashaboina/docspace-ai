@@ -2,6 +2,9 @@ from collections.abc import Iterable, Iterator
 
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from app.utils.logger import get_logger
+
+logger=get_logger(__name__)
 
 
 def chunk_documents(
@@ -40,6 +43,7 @@ def chunk_documents(
     chunk_index = 0
 
     for document in documents:
+        logger.info("document",document)
         if not document.page_content.strip():
             continue
 

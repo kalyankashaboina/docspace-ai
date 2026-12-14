@@ -8,6 +8,7 @@ from app.auth.google import (
     create_google_authorization_url,
     exchange_google_code,
     get_google_userinfo,
+    google_access_token_max_age,
 )
 from app.auth.state import is_valid_oauth_state
 from app.config.database import get_db
@@ -92,12 +93,19 @@ async def google_callback(
         google_access_token = token.get(
             "access_token",
         )
+        google_refresh_token = token.get("refresh_token")
+        if not isinstance(google_refresh_token, str):
+            google_refresh_token = request.cookies.get(settings.refresh_cookie_name)
 
         if not isinstance(
             google_access_token,
             str,
         ):
             raise GoogleTokenError(detail="Unable to retrieve Google access token")
+        if not isinstance(google_refresh_token, str):
+            raise GoogleTokenError(
+                detail="Google did not return a refresh token. Please retry sign-in.",
+            )
 
         user_info_dict = await get_google_userinfo(token)
         user_info: GoogleUserInfo = {  # type: ignore
@@ -132,7 +140,17 @@ async def google_callback(
     response.set_cookie(
         key=settings.cookie_name,
         value=google_access_token,
-        max_age=settings.jwt_expire_minutes * 60,
+        max_age=google_access_token_max_age(token),
+        httponly=settings.cookie_httponly,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+        path="/",
+    )
+
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=google_refresh_token,
+        max_age=settings.refresh_cookie_max_age_seconds,
         httponly=settings.cookie_httponly,
         secure=settings.cookie_secure,
         samesite=settings.cookie_samesite,
@@ -168,6 +186,10 @@ async def logout() -> JSONResponse:
 
     response.delete_cookie(
         key=settings.cookie_name,
+        path="/",
+    )
+    response.delete_cookie(
+        key=settings.refresh_cookie_name,
         path="/",
     )
     logger.info("User loggedout sucessfully")

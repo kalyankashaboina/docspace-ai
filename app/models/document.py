@@ -131,11 +131,16 @@ class Document(Base):
         nullable=True,
     )
 
-    # Actual uploaded file.
-    # PostgreSQL stores this as BYTEA.
+    storage_path: Mapped[str | None] = mapped_column(
+        String(1024),
+        nullable=True,
+    )
+
+    # Deferred legacy data is cleared when the worker migrates old uploads to disk.
     file_data: Mapped[bytes | None] = mapped_column(
         LargeBinary,
         nullable=True,
+        deferred=True,
     )
 
     # =========================================================

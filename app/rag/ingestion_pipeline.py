@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+import logging
+from collections.abc import Iterable
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -13,22 +14,18 @@ from app.rag.loaders.registry import LoaderRegistry
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
 
+logger = logging.getLogger(__name__)
+
 
 class IngestionPipeline:
-    def __init__(
-        self,
-        *,
-        batch_size: int = 32,
-    ) -> None:
+    def __init__(self, *, batch_size: int = 32) -> None:
         if batch_size <= 0:
-            raise ValueError(
-                "batch_size must be greater than zero.",
-            )
+            raise ValueError("batch_size must be greater than zero")
 
-        self._loader = LoaderRegistry()
-        self._embedder = get_embedder()
-        self._store = get_vector_store()
-        self._batch_size = batch_size
+        self.loader_registry = LoaderRegistry()
+        self.embedder = get_embedder()
+        self.vector_store = get_vector_store()
+        self.batch_size = batch_size
 
     async def run(
         self,
@@ -37,14 +34,6 @@ class IngestionPipeline:
         filename: str | None = None,
         mime_type: str | None = None,
         metadata: dict[str, object] | None = None,
-        on_stage: Callable[
-            [str],
-            Awaitable[None],
-        ] | None = None,
-        on_batch_indexed: Callable[
-            [int],
-            Awaitable[None],
-        ] | None = None,
     ) -> int:
         source_type = detect_source_type(
             filename=filename,
@@ -52,171 +41,121 @@ class IngestionPipeline:
             source=str(source),
         )
 
-        loader = self._loader.get(
-            source_type,
-        )
+        logger.info("Loading document: %s", filename or source)
 
-        if on_stage:
-            await on_stage("loading")
-
-        documents = loader.lazy_load(
-            source,
-            metadata=metadata,
-        )
-
-        if on_stage:
-            await on_stage("chunking")
-
-        total = 0
-
-        for chunks in chunk_documents(
-            documents,
-            batch_size=self._batch_size,
-        ):
-            saved = await self._save_batch(
-                chunks,
-                source_type,
-                on_stage,
+        try:
+            loader = self.loader_registry.get(source_type)
+            documents = loader.lazy_load(
+                source,
+                metadata=metadata,
             )
 
-            total += saved
+            logger.info("Splitting document into chunks: %s", filename or source)
 
-            if on_batch_indexed:
-                await on_batch_indexed(total)
+            count = 0
+            for chunks in chunk_documents(
+                documents,
+                batch_size=self.batch_size,
+            ):
+                count += await self.embed_and_index_chunks(
+                    chunks,
+                    source_type,
+                )
 
-        if on_stage:
-            await on_stage("completed")
+            logger.info(
+                "Document ingestion completed: source=%s indexed_chunks=%s",
+                filename or source,
+                count,
+            )
 
-        return total
+            return count
 
-    async def _save_batch(
+        except Exception:
+            logger.exception(
+                "Document ingestion failed: source=%s",
+                filename or source,
+            )
+            raise
+
+    async def embed_and_index_chunks(
         self,
         chunks: list[Document],
         source_type: SourceType,
-        on_stage: Callable[
-            [str],
-            Awaitable[None],
-        ] | None = None,
     ) -> int:
         if not chunks:
             return 0
 
-        if on_stage:
-            await on_stage("embedding")
-
-        texts = [
-            chunk.page_content
-            for chunk in chunks
-        ]
-
-        embeddings = await self._embedder.embed_documents(
-            texts,
+        logger.info(
+            "Generating embeddings for %s chunks",
+            len(chunks),
         )
 
-        if on_stage:
-            await on_stage("indexing")
+        try:
+            texts = [chunk.page_content for chunk in chunks]
+            embeddings = await self.embedder.embed_documents(texts)
 
-        records = self._make_chunks(
+        except Exception as error:
+            logger.exception("Failed to generate chunk embeddings")
+            raise RuntimeError(
+                f"Failed to generate embeddings for {len(chunks)} chunks"
+            ) from error
+
+        records = self.create_document_chunks(
             chunks,
             source_type,
         )
 
-        await self._store.save_chunks(
-            records,
-            embeddings,
+        logger.info(
+            "Upserting %s chunks into the vector store",
+            len(records),
         )
+
+        try:
+            await self.vector_store.upsert_chunks(
+                records,
+                embeddings,
+            )
+        except Exception as error:
+            logger.exception("Failed to upsert chunks into the vector store")
+            raise RuntimeError(
+                f"Failed to index {len(records)} chunks"
+            ) from error
 
         return len(records)
 
     @staticmethod
-    def _make_chunks(
+    def create_document_chunks(
         chunks: Iterable[Document],
         source_type: SourceType,
     ) -> list[DocumentChunk]:
         records: list[DocumentChunk] = []
 
         for chunk in chunks:
-            metadata = dict(
-                chunk.metadata,
-            )
+            metadata = dict(chunk.metadata)
 
-            document_id = metadata.get(
-                "document_id",
-            )
-
+            document_id = metadata.get("document_id")
             if document_id is None:
-                raise ValueError(
-                    "document_id is required in chunk metadata.",
-                )
+                raise ValueError("Chunk metadata is missing document_id")
 
-            document_version = int(
-                metadata.get(
-                    "document_version",
-                    1,
-                ),
-            )
+            version = int(metadata.get("document_version", 1))
 
-            chunk_index = metadata.get(
-                "chunk_index",
-            )
+            index = metadata.get("chunk_index")
+            if index is None:
+                raise ValueError("Chunk metadata is missing chunk_index")
 
-            if chunk_index is None:
-                raise ValueError(
-                    "chunk_index is required in chunk metadata.",
-                )
+            index = int(index)
+            chunk_id = f"{document_id}:v{version}:chunk-{index}"
 
-            chunk_index = int(
-                chunk_index,
-            )
-
-            document_id = str(
-                document_id,
-            )
-
-            chunk_id = (
-                f"{document_id}:"
-                f"v{document_version}:"
-                f"chunk-{chunk_index}"
-            )
-
+            metadata["document_id"] = str(document_id)
+            metadata["document_version"] = version
             metadata["source_type"] = source_type.value
-            metadata["document_id"] = document_id
-            metadata["document_version"] = document_version
 
             records.append(
                 DocumentChunk(
                     id=chunk_id,
                     content=chunk.page_content,
                     metadata=metadata,
-                ),
+                )
             )
 
         return records
-
-    async def delete_document(
-        self,
-        document_id: str,
-    ) -> None:
-        await self._store.delete_document(
-            document_id,
-        )
-
-    async def delete_document_version(
-        self,
-        document_id: str,
-        document_version: int,
-    ) -> None:
-        await self._store.delete_document_version(
-            document_id,
-            document_version,
-        )
-
-    async def delete_obsolete_document_versions(
-        self,
-        document_id: str,
-        current_version: int,
-    ) -> None:
-        await self._store.delete_obsolete_document_versions(
-            document_id,
-            current_version,
-        )

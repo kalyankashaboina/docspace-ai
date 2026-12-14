@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60 * 24 * 7
 
     cookie_name: str = "access_token"
+    refresh_cookie_name: str = "google_refresh_token"
+    refresh_cookie_max_age_seconds: int = 60 * 60 * 24 * 180
     cookie_secure: bool = False
     cookie_httponly: bool = True
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
