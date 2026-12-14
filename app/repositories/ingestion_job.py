@@ -10,6 +10,7 @@ from sqlalchemy.orm import joinedload
 from app.models.ingestion_job import (
     IngestionJob,
     IngestionJobStatus,
+    IngestionJobType,
     IngestionStage,
 )
 
@@ -21,10 +22,12 @@ class IngestionJobRepository:
         *,
         document_id: UUID,
         document_version: int,
+        job_type: IngestionJobType = IngestionJobType.INGEST,
     ) -> IngestionJob:
         job = IngestionJob(
             document_id=document_id,
             document_version=document_version,
+            job_type=job_type,
             status=IngestionJobStatus.QUEUED,
             stage=IngestionStage.QUEUED,
         )
@@ -66,7 +69,8 @@ class IngestionJobRepository:
                 started_at=None,
                 completed_at=None,
                 error_message=(
-                    "Job was recovered after becoming stale while processing."
+                    "Job was recovered after becoming stale "
+                    "while processing."
                 ),
                 retry_count=IngestionJob.retry_count + 1,
             )

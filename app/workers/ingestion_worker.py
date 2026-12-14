@@ -2,34 +2,39 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
+from pathlib import Path
+from typing import Any
 
-from app.config.database import database
-from app.rag.chunking.chunker import DocumentChunker
-from app.rag.embeddings.embedder import EmbeddingService
-from app.rag.ingestion.pipeline import IngestionPipeline
-from app.rag.ingestion.service import IngestionService
-from app.rag.loaders.registry import LoaderRegistry
-from app.rag.vectorstore.store import VectorStore
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.models.document import DocumentStatus
+from app.models.ingestion_job import (
+    IngestionJob,
+    IngestionJobType,
+    IngestionStage,
+)
+from app.rag.ingestion_pipeline import IngestionPipeline
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 
-logger = logging.getLogger(
-    __name__,
-)
+logger = logging.getLogger(__name__)
 
 
 class IngestionWorker:
     def __init__(
         self,
         *,
+        session_factory: async_sessionmaker[AsyncSession],
+        ingestion_job_repository: IngestionJobRepository,
+        document_repository: DocumentRepository,
         pipeline: IngestionPipeline,
-        vector_store: VectorStore,
-        poll_interval: float = 2.0,
-        stale_after_seconds: int = 3600,
+        poll_interval_seconds: float = 2.0,
+        stale_after_seconds: int = 900,
     ) -> None:
-        if poll_interval <= 0:
+        if poll_interval_seconds <= 0:
             raise ValueError(
-                "poll_interval must be greater than zero.",
+                "poll_interval_seconds must be greater than zero.",
             )
 
         if stale_after_seconds <= 0:
@@ -37,60 +42,32 @@ class IngestionWorker:
                 "stale_after_seconds must be greater than zero.",
             )
 
+        self._session_factory = session_factory
+        self._ingestion_job_repository = ingestion_job_repository
+        self._document_repository = document_repository
         self._pipeline = pipeline
-        self._vector_store = vector_store
-        self._poll_interval = poll_interval
+        self._poll_interval_seconds = poll_interval_seconds
         self._stale_after_seconds = stale_after_seconds
-
-        self._document_repository = DocumentRepository()
-
-        self._ingestion_job_repository = IngestionJobRepository()
-
-        self._ingestion_service = IngestionService(
-            document_repository=(self._document_repository),
-            ingestion_job_repository=(self._ingestion_job_repository),
-            pipeline=self._pipeline,
-            vector_store=self._vector_store,
-        )
 
     async def run_forever(self) -> None:
         logger.info(
-            "RAG ingestion worker started.",
+            "Ingestion worker started.",
         )
 
         while True:
-            try:
-                processed = await self.run_once()
+            processed = await self.run_once()
 
-                if not processed:
-                    await asyncio.sleep(
-                        self._poll_interval,
-                    )
-
-            except asyncio.CancelledError:
-                logger.info(
-                    "RAG ingestion worker stopped.",
-                )
-
-                raise
-
-            except Exception:
-                logger.exception(
-                    "Unexpected ingestion worker error.",
-                )
-
+            if not processed:
                 await asyncio.sleep(
-                    self._poll_interval,
+                    self._poll_interval_seconds,
                 )
 
     async def run_once(self) -> bool:
-        db = database.get_session()
-
-        try:
+        async with self._session_factory() as db:
             recovered_count = (
                 await self._ingestion_job_repository.recover_stale_processing_jobs(
                     db,
-                    stale_after_seconds=(self._stale_after_seconds),
+                    stale_after_seconds=self._stale_after_seconds,
                 )
             )
 
@@ -100,9 +77,11 @@ class IngestionWorker:
                 logger.warning(
                     "Recovered stale ingestion jobs.",
                     extra={
-                        "recovered_count": (recovered_count),
+                        "recovered_count": recovered_count,
                     },
                 )
+            else:
+                await db.rollback()
 
             job = await self._ingestion_job_repository.claim_next(
                 db,
@@ -115,8 +94,34 @@ class IngestionWorker:
 
             await db.commit()
 
-            try:
-                indexed_count = await self._ingestion_service.process_job(
+            job_id = job.id
+
+        try:
+            async with self._session_factory() as db:
+                job = await self._ingestion_job_repository.get_by_id(
+                    db,
+                    job_id=job_id,
+                )
+
+                if job is None:
+                    logger.warning(
+                        "Ingestion job %s no longer exists.",
+                        job_id,
+                    )
+
+                    return True
+
+                if job.job_type == IngestionJobType.DELETE:
+                    await self._process_delete_job(
+                        db,
+                        job=job,
+                    )
+
+                    await db.commit()
+
+                    return True
+
+                indexed_count = await self._process_ingest_job(
                     db,
                     job=job,
                 )
@@ -130,74 +135,231 @@ class IngestionWorker:
                 await db.commit()
 
                 logger.info(
-                    "Ingestion job completed.",
-                    extra={
-                        "job_id": str(job.id),
-                        "document_id": str(
-                            job.document_id,
-                        ),
-                        "indexed_chunks": (indexed_count),
-                    },
+                    "Ingestion job %s completed.",
+                    job.id,
                 )
 
-            except Exception as error:
-                await db.rollback()
+                return True
 
-                failed_job = await self._ingestion_job_repository.get_by_id(
-                    db,
-                    job_id=job.id,
+        except Exception as exc:
+            logger.exception(
+                "Ingestion job %s failed.",
+                job_id,
+            )
+
+            async with self._session_factory() as db:
+                failed_job = (
+                    await self._ingestion_job_repository.get_by_id(
+                        db,
+                        job_id=job_id,
+                    )
                 )
 
                 if failed_job is not None:
                     await self._ingestion_job_repository.mark_failed(
                         db,
                         job=failed_job,
-                        error_message=str(error),
+                        error_message=str(exc),
                     )
 
                     await db.commit()
 
-                logger.exception(
-                    "Ingestion job failed.",
-                    extra={
-                        "job_id": str(job.id),
-                        "document_id": str(
-                            job.document_id,
-                        ),
-                    },
-                )
-
             return True
 
-        finally:
-            await db.close()
+    async def _process_delete_job(
+        self,
+        db: AsyncSession,
+        *,
+        job: IngestionJob,
+    ) -> None:
+        document = await self._document_repository.get_by_id_without_user(
+            db,
+            document_id=job.document_id,
+        )
 
+        if document is None:
+            await self._pipeline.delete_document(
+                str(job.document_id),
+            )
 
-def create_ingestion_worker(
-    *,
-    embedding_service: EmbeddingService,
-    vector_store: VectorStore,
-    batch_size: int = 32,
-    poll_interval: float = 2.0,
-    stale_after_seconds: int = 3600,
-) -> IngestionWorker:
-    loader_registry = LoaderRegistry()
+            logger.info(
+                "Document %s was already deleted. "
+                "Vectors cleaned up.",
+                job.document_id,
+            )
 
-    chunker = DocumentChunker()
+            return
 
-    pipeline = IngestionPipeline(
-        loader_registry=loader_registry,
-        chunker=chunker,
-        embedding_service=embedding_service,
-        vector_store=vector_store,
-        batch_size=batch_size,
-    )
+        await self._pipeline.delete_document(
+            str(document.id),
+        )
 
-    worker = IngestionWorker(
-        pipeline=pipeline,
-        vector_store=vector_store,
-        poll_interval=poll_interval,
-        stale_after_seconds=stale_after_seconds,
-    )
+        if document.status == DocumentStatus.ARCHIVED:
+            logger.info(
+                "Deleted vectors for archived document %s.",
+                document.id,
+            )
 
-    return worker
+            return
+
+        await self._document_repository.delete(
+            db,
+            document=document,
+        )
+
+        logger.info(
+            "Deleted document %s and its vectors.",
+            document.id,
+        )
+
+    async def _process_ingest_job(
+        self,
+        db: AsyncSession,
+        *,
+        job: IngestionJob,
+    ) -> int:
+        document = await self._document_repository.get_by_id_without_user(
+            db,
+            document_id=job.document_id,
+        )
+
+        if document is None:
+            raise ValueError(
+                f"Document {job.document_id} was not found.",
+            )
+
+        if document.status == DocumentStatus.ARCHIVED:
+            logger.info(
+                "Document %s is archived. Skipping ingestion.",
+                document.id,
+            )
+
+            return 0
+
+        if document.version != job.document_version:
+            logger.info(
+                "Skipping stale ingestion job %s. "
+                "Job version=%s, current version=%s.",
+                job.id,
+                job.document_version,
+                document.version,
+            )
+
+            return 0
+
+        if not document.file_data:
+            raise ValueError(
+                f"Document {document.id} has no file data.",
+            )
+
+        await self._ingestion_job_repository.update_stage(
+            db,
+            job=job,
+            stage=IngestionStage.LOADING,
+        )
+
+        await db.commit()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = self._create_source_file(
+                temp_dir=temp_dir,
+                document=document,
+            )
+
+            metadata = {
+                "document_id": str(document.id),
+                "document_version": document.version,
+                "user_id": str(document.user_id),
+                "file_name": document.original_filename,
+                "source_type": document.source_type,
+            }
+
+            async def on_stage(
+                stage: IngestionStage,
+            ) -> None:
+                await self._ingestion_job_repository.update_stage(
+                    db,
+                    job=job,
+                    stage=stage,
+                )
+
+                await db.commit()
+
+            async def on_batch_indexed(
+                indexed_count: int,
+            ) -> None:
+                await self._ingestion_job_repository.update_progress(
+                    db,
+                    job=job,
+                    processed_chunks=indexed_count,
+                    indexed_chunks=indexed_count,
+                )
+
+                await db.commit()
+
+            indexed_count = await self._pipeline.run(
+                source_path,
+                filename=document.original_filename,
+                mime_type=document.mime_type,
+                metadata=metadata,
+                on_stage=on_stage,
+                on_batch_indexed=on_batch_indexed,
+            )
+
+        ingestion_state = (
+            await self._document_repository.get_ingestion_state(
+                db,
+                document_id=document.id,
+            )
+        )
+
+        if ingestion_state is None:
+            await self._pipeline.delete_document(
+                str(document.id),
+            )
+
+            return 0
+
+        current_version, current_status = ingestion_state
+
+        if (
+            current_status == DocumentStatus.ARCHIVED
+            or current_version != job.document_version
+        ):
+            await self._pipeline.delete_document(
+                str(document.id),
+            )
+
+            return 0
+
+        await self._pipeline.delete_obsolete_document_versions(
+            document_id=str(document.id),
+            current_version=current_version,
+        )
+
+        result = indexed_count
+
+        return result
+
+    @staticmethod
+    def _create_source_file(
+        *,
+        temp_dir: str,
+        document: Any,
+    ) -> Path:
+        suffix = Path(
+            document.original_filename,
+        ).suffix
+
+        source_path = (
+            Path(temp_dir)
+            / f"{document.id}{suffix}"
+        )
+
+        source_path.write_bytes(
+            document.file_data,
+        )
+
+        result = source_path
+
+        return result

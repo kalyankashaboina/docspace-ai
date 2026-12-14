@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from langchain_openai import AzureChatOpenAI
 
 from app.config.settings import Settings
-from app.rag.llm.providers.azure_openai import AzureOpenAILLMProvider
+from app.rag.azure_openai import AzureOpenAI
 
 
 class FakeAzureClient:
@@ -35,9 +35,9 @@ class LLMStreamingTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch(
-            "app.rag.llm.providers.azure_openai.AzureChatOpenAI",
+            "app.rag.azure_openai.AzureChatOpenAI",
         ) as client_factory:
-            AzureOpenAILLMProvider(settings=cast(Settings, settings))
+            AzureOpenAI(settings=cast(Settings, settings))
 
         self.assertNotIn(
             "temperature",
@@ -46,7 +46,7 @@ class LLMStreamingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_azure_provider_yields_chunks_from_live_stream(self) -> None:
         fake_client = FakeAzureClient()
-        provider = AzureOpenAILLMProvider.__new__(AzureOpenAILLMProvider)
+        provider = AzureOpenAI.__new__(AzureOpenAI)
         provider._client = cast(AzureChatOpenAI, fake_client)
 
         tokens = provider.stream("test prompt")
@@ -62,7 +62,7 @@ class LLMStreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fake_client.prompts, ["test prompt"])
 
     async def test_azure_provider_rejects_empty_prompt(self) -> None:
-        provider = AzureOpenAILLMProvider.__new__(AzureOpenAILLMProvider)
+        provider = AzureOpenAI.__new__(AzureOpenAI)
         provider._client = Mock()
 
         with self.assertRaisesRegex(ValueError, "prompt is required"):

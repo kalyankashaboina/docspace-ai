@@ -1,8 +1,4 @@
 services:
-
-  # ============================================================
-  # PostgreSQL
-  # ============================================================
   db:
     image: postgres:16
     container_name: ai_chatbot_postgres
@@ -30,9 +26,6 @@ services:
       retries: 10
 
 
-  # ============================================================
-  # ChromaDB
-  # ============================================================
   chromadb:
     image: chromadb/chroma:latest
     container_name: ai_chatbot_chromadb
@@ -45,30 +38,23 @@ services:
       - chroma_data:/data
 
 
-  # ============================================================
-  # ChromaDB Admin UI
-  # Development / Debugging only
-  # ============================================================
-  chromadb-ui:
-    image: timbuchinger/chromadb-ui:latest
-    container_name: ai_chatbot_chromadb_ui
+  chromadb-admin:
+    image: neetpalsingh/chromadb-admin:latest
+    container_name: ai_chatbot_chromadb_admin
     restart: unless-stopped
 
     ports:
-      - "8090:80"
+      - "8090:3434"
 
     environment:
-      CHROMA_URL: http://chromadb:8000
+      CHROMADB_URL: http://chromadb:8000
+      VITE_CHROMADB_URL: http://chromadb:8000
 
     depends_on:
       chromadb:
         condition: service_started
 
 
-  # ============================================================
-  # pgAdmin
-  # PostgreSQL Development / Debugging UI
-  # ============================================================
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: ai_chatbot_pgadmin
@@ -89,9 +75,6 @@ services:
         condition: service_healthy
 
 
-  # ============================================================
-  # FastAPI Backend
-  # ============================================================
   app:
     build:
       context: .
@@ -100,14 +83,12 @@ services:
     container_name: ai_chatbot_backend
     restart: unless-stopped
 
-    environment:
-      ENVIRONMENT: ${ENVIRONMENT}
-      DATABASE_TYPE: ${DATABASE_TYPE}
-      DATABASE_NAME: ${DATABASE_NAME}
-      DATABASE_URL: ${DATABASE_URL}
+    env_file:
+      - .env
 
     ports:
       - "8000:8000"
+      - "5678:5678"
 
     volumes:
       - .:/app
@@ -115,6 +96,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
       chromadb:
         condition: service_started
 
@@ -122,13 +104,46 @@ services:
       [
         "sh",
         "-c",
-        "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
+        "alembic upgrade head && python -Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5678 -m uvicorn main:app --host 0.0.0.0 --port 8000"
       ]
 
 
-  # ============================================================
-  # Frontend
-  # ============================================================
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: ai_chatbot_worker
+    restart: unless-stopped
+
+    env_file:
+      - .env
+
+    ports:
+      - "5679:5679"
+
+    volumes:
+      - .:/app
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+      chromadb:
+        condition: service_started
+
+    command:
+      [
+        "python",
+        "-Xfrozen_modules=off",
+        "-m",
+        "debugpy",
+        "--listen",
+        "0.0.0.0:5679",
+        "worker.py"
+      ]
+
+
   frontend:
     build:
       context: ./frontend
@@ -144,9 +159,6 @@ services:
       - app
 
 
-# ==============================================================
-# Persistent Volumes
-# ==============================================================
 volumes:
   postgres_data:
   chroma_data:

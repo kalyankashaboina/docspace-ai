@@ -5,13 +5,12 @@ from pathlib import Path
 
 from langchain_core.documents import Document
 
-from app.rag.chunking.chunker import DocumentChunker
-from app.rag.embeddings.embedder import EmbeddingService
+from app.rag.chunker import DocumentChunker
+from app.rag.factory import get_embedder, get_vector_store
 from app.rag.loaders.detector import detect_source_type
 from app.rag.loaders.registry import LoaderRegistry
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
-from app.rag.vectorstore.store import VectorStore
 
 
 StageCallback = Callable[
@@ -29,10 +28,6 @@ class IngestionPipeline:
     def __init__(
         self,
         *,
-        loader_registry: LoaderRegistry,
-        chunker: DocumentChunker,
-        embedding_service: EmbeddingService,
-        vector_store: VectorStore,
         batch_size: int = 32,
     ) -> None:
         if batch_size <= 0:
@@ -40,10 +35,14 @@ class IngestionPipeline:
                 "batch_size must be greater than zero.",
             )
 
-        self._loader_registry = loader_registry
-        self._chunker = chunker
-        self._embedding_service = embedding_service
-        self._vector_store = vector_store
+        self._loader_registry = LoaderRegistry()
+
+        self._chunker = DocumentChunker()
+
+        self._embedder = get_embedder()
+
+        self._vector_store = get_vector_store()
+
         self._batch_size = batch_size
 
     async def run(
@@ -102,9 +101,35 @@ class IngestionPipeline:
         if on_stage:
             await on_stage("completed")
 
-        result = indexed_count
+        return indexed_count
 
-        return result
+    async def delete_document(
+        self,
+        document_id: str,
+    ) -> None:
+        await self._vector_store.delete_document(
+            document_id,
+        )
+
+    async def delete_document_version(
+        self,
+        document_id: str,
+        document_version: int,
+    ) -> None:
+        await self._vector_store.delete_document_version(
+            document_id,
+            document_version,
+        )
+
+    async def delete_obsolete_document_versions(
+        self,
+        document_id: str,
+        current_version: int,
+    ) -> None:
+        await self._vector_store.delete_obsolete_document_versions(
+            document_id,
+            current_version,
+        )
 
     async def _process_batch(
         self,
@@ -114,16 +139,14 @@ class IngestionPipeline:
         on_stage: StageCallback | None = None,
     ) -> int:
         if not chunks:
-            result = 0
-
-            return result
+            return 0
 
         texts = [
             chunk.page_content
             for chunk in chunks
         ]
 
-        embeddings = await self._embedding_service.embed_documents(
+        embeddings = await self._embedder.embed_documents(
             texts,
         )
 
@@ -140,9 +163,7 @@ class IngestionPipeline:
             embeddings=embeddings,
         )
 
-        result = len(chunk_records)
-
-        return result
+        return len(chunk_records)
 
     @staticmethod
     def _build_chunk_records(
@@ -210,6 +231,5 @@ class IngestionPipeline:
 
             records.append(record)
 
-        result = records
+        return records
 
-        return result

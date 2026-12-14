@@ -1,12 +1,13 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
+from app.rag.factory import get_rag_service
 from app.repositories.conversation import ConversationRepository
 from app.repositories.message import MessageRepository
 from app.schemas.message import MessageCreate, MessageResponse
@@ -19,14 +20,14 @@ router = APIRouter(
 )
 
 
-def get_message_service(request: Request) -> MessageService:
+def get_message_service() -> MessageService:
     message_repo = MessageRepository()
     conversation_repo = ConversationRepository()
 
     return MessageService(
         message_repo=message_repo,
         conversation_repo=conversation_repo,
-        rag_service=request.app.state.rag.rag_service,
+        rag_service_provider=get_rag_service,
     )
 
 

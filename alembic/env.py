@@ -5,11 +5,18 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
+
 from app.config.database import Base
 from app.config.settings import settings
 
 # Import ALL SQLAlchemy models so they are registered
 # in Base.metadata before Alembic compares the schema.
+from app.models.user import User
+from app.models.document import Document
+from app.models.ingestion_job import IngestionJob
+from app.models.conversation import Conversation
+from app.models.message import Message
+
 
 config = context.config
 
@@ -68,7 +75,9 @@ async def run_async_migrations() -> None:
     )
 
     async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
+        await connection.run_sync(
+            do_run_migrations,
+        )
 
     await connectable.dispose()
 
@@ -76,7 +85,9 @@ async def run_async_migrations() -> None:
 def run_migrations_online() -> None:
     """Run migrations in online mode."""
 
-    asyncio.run(run_async_migrations())
+    asyncio.run(
+        run_async_migrations(),
+    )
 
 
 if context.is_offline_mode():

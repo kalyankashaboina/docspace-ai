@@ -41,23 +41,6 @@ class DocumentChunker:
 
         return result
 
-    def split_documents(
-        self,
-        documents: Iterable[Document],
-    ) -> list[Document]:
-        chunks: list[Document] = []
-
-        for document in documents:
-            document_chunks = self.split_document(
-                document,
-            )
-
-            chunks.extend(document_chunks)
-
-        result = chunks
-
-        return result
-
     def iter_chunks(
         self,
         documents: Iterable[Document],

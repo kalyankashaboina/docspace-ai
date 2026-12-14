@@ -9,9 +9,9 @@ import unittest
 class AzureOpenAIProviderIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_answers_a_simple_greeting(self) -> None:
         from app.config.settings import settings
-        from app.rag.llm.providers.azure_openai import AzureOpenAILLMProvider
+        from app.rag.azure_openai import AzureOpenAI
 
-        provider = AzureOpenAILLMProvider(settings=settings)
+        provider = AzureOpenAI(settings=settings)
 
         answer = await provider.generate(
             "Hi! Please reply with a short greeting.",

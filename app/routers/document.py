@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config.database import get_db
@@ -23,14 +23,13 @@ router = APIRouter(
 )
 
 
-def get_document_service(request: Request) -> DocumentService:
+def get_document_service() -> DocumentService:
     document_repository = DocumentRepository()
     ingestion_job_repository = IngestionJobRepository()
 
     return DocumentService(
         repo=document_repository,
         ingestion_job_repo=ingestion_job_repository,
-        vector_store=request.app.state.rag.vector_store,
     )
 
 
@@ -77,7 +76,10 @@ async def get_documents(
         current_user=current_user,
     )
 
-    data = [DocumentListResponse.model_validate(document) for document in documents]
+    data = [
+        DocumentListResponse.model_validate(document)
+        for document in documents
+    ]
 
     return ApiResponse(
         message="Documents fetched successfully.",

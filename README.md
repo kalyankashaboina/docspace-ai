@@ -1,371 +1,1904 @@
-# AI Chatbot
+# AI Chatbot — Developer Guide
 
-A full-stack chat application with Google sign-in, a FastAPI backend, PostgreSQL
-persistence, and a retrieval-augmented generation (RAG) pipeline for uploaded
-documents. The repository includes a browser-based frontend and a Compose stack
-for local development.
+A full-stack AI chatbot application with:
 
-> **Project status:** this repository is configured as a development application.
-> Review authentication, cookie security, secrets, observability, upload limits,
-> and service hardening before exposing it to the public internet.
+* FastAPI backend
+* PostgreSQL database
+* ChromaDB vector database
+* Background document ingestion worker
+* RAG-based question answering
+* Azure OpenAI
+* React frontend
+* Docker Compose development environment
+* pgAdmin for PostgreSQL administration
+* ChromaDB UI for vector-store inspection
 
-## Contents
+This README is the **project-level developer onboarding and runbook**.
 
-- [Features](#features)
-- [Architecture](#architecture)
-- [Requirements](#requirements)
-- [Quick start with Compose](#quick-start-with-compose)
-- [Configuration](#configuration)
-- [Using the application](#using-the-application)
-- [API overview](#api-overview)
-- [Useful Compose commands](#useful-compose-commands)
-- [Local development without Compose](#local-development-without-compose)
-- [Tests and code quality](#tests-and-code-quality)
-- [Troubleshooting](#troubleshooting)
-- [RAG developer guide](app/rag/README.md)
+For detailed RAG architecture and implementation, see:
 
-## Features
+`app/rag/README.md`
 
-- Google OAuth sign-in and authenticated, user-owned conversations.
-- Conversation and message persistence in PostgreSQL.
-- PDF, DOCX, XLSX, TXT, Markdown, CSV, and LOG file uploads.
-- Background document ingestion: text extraction, chunking, embedding, and
-  indexing in ChromaDB.
-- User-scoped vector retrieval and answer generation through Azure OpenAI.
-- A browser UI served by Nginx.
-- Alembic migrations run automatically when the backend container starts.
+---
 
-Image uploads are not supported: image OCR is not implemented. URL and plain
-text loaders exist in the RAG package, but the current public document API
-accepts uploaded files rather than URLs or raw text.
+# 1. Project Overview
 
-## Architecture
+The application is composed of several independent services.
 
 ```text
-Browser (Nginx :3000)
-        │ HTTP / SSE, cookie authentication
-        ▼
-FastAPI (:8000) ─────────────── Azure OpenAI
-   │       │
-   │       └── ingestion worker ── sentence-transformers embeddings
-   │                                      │
-   ▼                                      ▼
-PostgreSQL (:5432)                    ChromaDB (:8001 host)
+                         ┌──────────────────────┐
+                         │      Frontend        │
+                         │      React / UI      │
+                         │      Port 3000        │
+                         └──────────┬───────────┘
+                                    │
+                                    ▼
+                         ┌──────────────────────┐
+                         │       FastAPI        │
+                         │        API           │
+                         │      Port 8000       │
+                         └───────┬───────┬──────┘
+                                 │       │
+                    ┌────────────┘       └─────────────┐
+                    ▼                                  ▼
+          ┌──────────────────┐               ┌──────────────────┐
+          │   PostgreSQL     │               │     ChromaDB     │
+          │    Port 5432     │               │    Port 8001     │
+          └────────┬─────────┘               └──────────────────┘
+                   ▲
+                   │
+          ┌────────┴─────────┐
+          │ Ingestion Worker │
+          │  Separate Process│
+          └──────────────────┘
 ```
 
-PostgreSQL stores users, conversations, messages, uploaded file data, and
-ingestion jobs. ChromaDB stores document chunks and their embeddings. The
-backend starts the ingestion worker as part of its application lifespan.
+The important architectural separation is:
 
-For the detailed RAG flow, supported file types, lifecycle, and limitations,
-see the [RAG developer guide](app/rag/README.md).
+```text
+API process
+    └── handles HTTP requests
 
-## Requirements
+Worker process
+    └── handles background document ingestion
+```
 
-- Podman with its Compose provider (`podman compose`).
-- Google OAuth client credentials with the callback URL configured below.
-- An Azure OpenAI resource, API key, deployment, and API version.
-- Internet access on initial startup so the embedding model can be downloaded.
+The worker is **not started by FastAPI**.
 
-Docker Compose may also work if it is installed and configured, but the
-commands below use `podman compose`, which is the configured Compose command
-for this environment.
+Both processes are managed independently by Docker Compose.
 
-## Quick start with Compose
+---
 
-Run these commands from the repository root in PowerShell:
+# 2. Main Components
+
+| Component        | Purpose                         | Local Port |
+| ---------------- | ------------------------------- | ---------: |
+| FastAPI          | Backend REST/SSE API            |       8000 |
+| Frontend         | Web application                 |       3000 |
+| PostgreSQL       | Application database            |       5432 |
+| ChromaDB         | Vector database                 |       8001 |
+| ChromaDB UI      | Chroma development/debug UI     |       8090 |
+| pgAdmin          | PostgreSQL development/debug UI |       5050 |
+| Ingestion Worker | Background document processing  |          — |
+
+---
+
+# 3. Repository Structure
+
+The project is organized roughly as follows:
+
+```text
+AI_chatbot/
+│
+├── app/
+│   │
+│   ├── api/
+│   │   └── routers/
+│   │
+│   ├── core/
+│   │
+│   ├── db/
+│   │
+│   ├── models/
+│   │
+│   ├── repositories/
+│   │
+│   ├── schemas/
+│   │
+│   ├── services/
+│   │
+│   ├── rag/
+│   │   ├── azure_openai.py
+│   │   ├── chroma.py
+│   │   ├── chunker.py
+│   │   ├── embedder.py
+│   │   ├── ingestion_pipeline.py
+│   │   ├── service.py
+│   │   ├── loaders/
+│   │   ├── models/
+│   │   └── README.md
+│   │
+│   └── workers/
+│       └── ingestion_worker.py
+│
+├── alembic/
+│
+├── frontend/
+│
+├── tests/
+│
+├── main.py
+├── worker.py
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── .env
+├── .env.example
+└── README.md
+```
+
+The exact directory structure may evolve, but the responsibility of each major area should remain clear.
+
+---
+
+# 4. Prerequisites
+
+Before starting development, install:
+
+## Required
+
+* Git
+* Docker
+* Docker Compose
+* A code editor such as VS Code
+
+You do not need to install PostgreSQL or ChromaDB locally when using the provided Docker Compose setup.
+
+The required infrastructure runs inside Docker containers.
+
+---
+
+# 5. Clone the Repository
+
+Clone the project:
+
+```bash
+git clone <repository-url>
+```
+
+Move into the project directory:
+
+```bash
+cd AI_chatbot
+```
+
+If the repository uses a different directory name, use the actual cloned directory.
+
+---
+
+# 6. Environment Configuration
+
+Create your local environment file:
+
+```bash
+cp .env.example .env
+```
+
+On Windows PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and fill in the required values described in
-[Configuration](#configuration). At minimum, provide real Google OAuth and
-Azure OpenAI credentials and a long random JWT secret.
+Open `.env` and configure the required values.
 
-Build and start the stack:
+Example:
 
-```powershell
-podman compose up --build
+```env
+ENVIRONMENT=development
+
+DATABASE_TYPE=postgresql
+DATABASE_NAME=ai_chatbot
+DATABASE_URL=postgresql://postgres:postgres@db:5432/ai_chatbot
+
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+
+AZURE_OPENAI_API_KEY=<your-api-key>
+AZURE_OPENAI_ENDPOINT=<your-endpoint>
+AZURE_OPENAI_API_VERSION=<your-api-version>
+AZURE_OPENAI_DEPLOYMENT=<your-deployment>
+
+CHROMA_HOST=chromadb
+CHROMA_PORT=8000
 ```
 
-The first build can take a while. The backend applies database migrations
-before starting FastAPI, and the embedding model may be downloaded the first
-time the backend initializes.
+Use the project's actual `.env.example` as the source of truth for the complete list of required variables.
+
+Do not commit `.env` to Git.
+
+---
+
+# 7. Important Docker Networking Note
+
+Inside Docker Compose, services communicate using their **service names**.
+
+For example:
+
+```text
+PostgreSQL
+db:5432
+
+ChromaDB
+chromadb:8000
+```
+
+Therefore, application containers should not use:
+
+```text
+localhost
+```
+
+to communicate with other containers.
+
+For example:
+
+```env
+DATABASE_URL=postgresql://postgres:postgres@db:5432/ai_chatbot
+```
+
+not:
+
+```env
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ai_chatbot
+```
+
+Similarly:
+
+```env
+CHROMA_HOST=chromadb
+CHROMA_PORT=8000
+```
+
+Inside the Docker network.
+
+From your host machine, ChromaDB is exposed as:
+
+```text
+localhost:8001
+```
+
+because Compose maps:
+
+```text
+8001:8000
+```
+
+---
+
+# 8. Start the Complete Application
+
+The normal development command is:
+
+```bash
+docker compose up --build
+```
+
+This starts the complete development environment.
+
+The Compose stack includes:
+
+```text
+db
+chromadb
+chromadb-ui
+pgadmin
+app
+worker
+frontend
+```
+
+You normally do **not** need to start the worker manually.
+
+The worker is already configured as a separate Compose service.
+
+---
+
+# 9. Start in Background Mode
+
+To start everything in detached mode:
+
+```bash
+docker compose up --build -d
+```
+
+Check running services:
+
+```bash
+docker compose ps
+```
+
+View all logs:
+
+```bash
+docker compose logs -f
+```
+
+---
+
+# 10. Backend
+
+The FastAPI backend runs in the `app` container.
+
+Container command:
+
+```text
+alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+The API is available at:
+
+```text
+http://localhost:8000
+```
+
+FastAPI Swagger documentation:
+
+```text
+http://localhost:8000/docs
+```
+
+ReDoc:
+
+```text
+http://localhost:8000/redoc
+```
+
+---
+
+# 11. Backend Health Check
+
+The application provides a health endpoint.
 
 Open:
 
-| Service | URL | Purpose |
-| --- | --- | --- |
-| Frontend | <http://localhost:3000> | Chat and document UI |
-| API | <http://localhost:8000> | FastAPI application |
-| Swagger UI | <http://localhost:8000/docs> | Interactive API reference |
-| ChromaDB | <http://localhost:8001> | Vector database host port |
-| pgAdmin | <http://localhost:5050> | PostgreSQL administration UI; Compose defaults are `admin@example.com` / `admin123` |
+```text
+http://localhost:8000/health
+```
 
-The optional ChromaDB browser UI is disabled by default. To start it explicitly,
-run `podman compose --profile debug up --build`; it is available at
-<http://localhost:8090>. If pulling its GHCR image returns `403 Forbidden`,
-the core application can still run without enabling this profile.
+Or use:
 
-The database and ChromaDB data are stored in named Compose volumes and survive
-container restarts. The pgAdmin defaults are for local development only; change
-them before exposing the service to a network you do not fully trust.
+```bash
+curl http://localhost:8000/health
+```
 
-## Configuration
+A successful response indicates that the API process is running.
 
-Copy [`.env.example`](.env.example) to `.env`. Do not commit `.env` or put real
-credentials in `.env.example`.
+---
 
-### Required application settings
+# 12. Frontend
 
-| Variable | Example / guidance |
-| --- | --- |
-| `ENVIRONMENT` | `development` |
-| `DATABASE_TYPE` | `postgresql` |
-| `DATABASE_NAME` | `test`; also used as the database name in the connection URL |
-| `DATABASE_URL` | `postgresql+asyncpg://postgres:change-this-password@db:5432` in Compose; **omit the database name** because the backend appends `DATABASE_NAME` |
-| `POSTGRES_USER` | Must match the database username in `DATABASE_URL` |
-| `POSTGRES_PASSWORD` | Must match the database password in `DATABASE_URL` |
-| `CHROMA_HOST` | `chromadb` inside Compose; use `localhost` for a local backend |
-| `CHROMA_PORT` | `8000` inside the Compose network; use `8001` from the host |
-| `GOOGLE_CLIENT_ID` | OAuth client ID from Google Cloud |
-| `GOOGLE_CLIENT_SECRET` | OAuth client secret from Google Cloud |
-| `GOOGLE_REDIRECT_URI` | `http://localhost:8000/auth/google/callback` |
-| `JWT_SECRET` | Long, random secret used to sign the application token |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint, e.g. `https://<resource>.openai.azure.com/` |
-| `AZURE_OPENAI_API_KEY` | Secret key for the Azure OpenAI resource |
-| `AZURE_OPENAI_DEPLOYMENT` | Name of the deployed chat model |
-| `AZURE_OPENAI_API_VERSION` | API version enabled for the Azure resource |
-| `SMTP_HOST` | SMTP server hostname |
-| `SMTP_PORT` | SMTP server port, commonly `587` |
-| `SMTP_USERNAME` | SMTP account username |
-| `SMTP_PASSWORD` | SMTP account password |
-| `SMTP_FROM_EMAIL` | Sender address used by email features |
+The frontend runs as a separate container.
 
-### Optional application settings
-
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `JWT_ALGORITHM` | `HS256` | Signing algorithm |
-| `JWT_EXPIRE_MINUTES` | `10080` | Token lifetime |
-| `COOKIE_NAME` | `access_token` | Authentication cookie name |
-| `COOKIE_SECURE` | `false` | Set to `true` when served over HTTPS |
-| `COOKIE_HTTPONLY` | `true` | Prevent JavaScript access to the auth cookie |
-| `COOKIE_SAMESITE` | `lax` | Allowed values: `lax`, `strict`, `none` |
-| `FRONTEND_URL` | `http://localhost:3000` | OAuth callback destination |
-| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Sentence Transformers model identifier |
-| `CHROMA_COLLECTION_NAME` | `documents` | Chroma collection used by this app |
-
-### Google OAuth setup
-
-In Google Cloud Console, create an OAuth client for a web application and
-configure:
-
-- **Authorized redirect URI:** `http://localhost:8000/auth/google/callback`
-- **Authorized JavaScript origin:** `http://localhost:3000`
-
-Set the resulting client ID and secret in `.env`. For non-local environments,
-update the redirect URI, frontend URL, cookie settings, and OAuth origins to
-match the deployed HTTPS domains.
-
-### Compose networking notes
-
-Values differ depending on where a process runs:
-
-- The backend container reaches PostgreSQL using host `db` and ChromaDB using
-  host `chromadb`.
-- Programs running on the host reach PostgreSQL at `localhost:5432` and
-  ChromaDB at `localhost:8001`.
-- The backend constructs its PostgreSQL database URL by adding
-  `/<DATABASE_NAME>` to `DATABASE_URL`.
-- The Compose backend mounts the repository at `/app`, so Pydantic Settings
-  reads the project `.env` file from that mounted directory. The Compose
-  service also explicitly passes several environment variables to the
-  container; existing process environment values take precedence over values
-  read from `.env`.
-
-## Using the application
-
-1. Start the Compose stack and open <http://localhost:3000>.
-2. Sign in with the configured Google account.
-3. Upload a supported file from the document UI.
-4. The API saves the upload and queues an ingestion job. The background worker
-   extracts text, splits it into chunks, creates embeddings, and indexes those
-   chunks.
-5. Ask questions in a conversation. The backend searches chunks belonging to
-   the authenticated user and passes the retrieved context to Azure OpenAI.
-
-Uploads are accepted before ingestion finishes. The current API does not expose
-an ingestion-job status endpoint; inspect backend logs and the database when
-diagnosing a queued or failed job.
-
-The streaming endpoint sends Server-Sent Events (`start`, `token`, `done`, or
-`error`). The current Azure provider generates the complete answer before the
-backend emits it in word-sized `token` events; model generation is not streamed
-token-by-token.
-
-## API overview
-
-Authentication requirements are endpoint-specific; protected conversation,
-message, and document routes require the signed-in user's cookie. The
-interactive API reference at `/docs` is the authoritative source for request
-and response schemas.
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/auth/google` | Begin Google OAuth sign-in |
-| `GET` | `/auth/google/callback` | Complete OAuth sign-in |
-| `GET` | `/auth/me` | Get the signed-in user |
-| `POST` | `/auth/logout` | Clear the authentication cookie |
-| `POST` | `/user/` | Create a user |
-| `POST` | `/conversations/` | Create a conversation |
-| `GET` | `/conversations/` | List the signed-in user's conversations |
-| `GET` | `/conversations/{conversation_id}` | Get a conversation and its messages |
-| `DELETE` | `/conversations/{conversation_id}` | Delete a conversation |
-| `POST` | `/conversations/{conversation_id}/messages/stream` | Send a question and receive an SSE RAG answer |
-| `POST` | `/conversations/{conversation_id}/messages/` | Create a user message without generating an answer |
-| `GET` | `/conversations/{conversation_id}/messages/` | List messages in a conversation |
-| `POST` | `/documents/` | Upload a document and queue ingestion |
-| `GET` | `/documents/` | List the signed-in user's documents |
-| `GET` | `/documents/{document_id}` | Get document metadata |
-| `PATCH` | `/documents/{document_id}` | Rename a document |
-| `PUT` | `/documents/{document_id}/file` | Replace a document file and queue its new version |
-| `POST` | `/documents/{document_id}/archive` | Archive a document and remove its vectors |
-| `DELETE` | `/documents/{document_id}` | Delete a document |
-| `GET` | `/health` | Check PostgreSQL connectivity |
-
-The upload endpoints use `multipart/form-data`. The upload field is `file`; the
-initial upload also accepts an optional `name` field.
-
-## Repository layout
+It is available at:
 
 ```text
-app/
-  auth/             OAuth helpers and state validation
-  config/           Settings and database connection
-  models/           SQLAlchemy models
-  repositories/     Database queries
-  routers/          FastAPI endpoints
-  schemas/           Request and response schemas
-  services/          Application business logic
-  rag/               Loaders, ingestion, retrieval, embeddings, generation
-  workers/           Background ingestion worker
-alembic/             Database migrations
-frontend/            Static browser application served by Nginx
-tests/unit/          Unit tests
-compose.yaml         Local development service stack
+http://localhost:3000
 ```
 
-## Useful Compose commands
+The frontend depends on the backend service.
 
-Run from the repository root:
+Normal startup is still:
 
-```powershell
-# Start/rebuild the stack in the foreground
-podman compose up --build
-
-# Start in the background
-podman compose up --build -d
-
-# Show running services
-podman compose ps
-
-# Follow backend logs (worker and API)
-podman compose logs -f app
-
-# Follow all service logs
-podman compose logs -f
-
-# Stop services but keep named volumes
-podman compose down
+```bash
+docker compose up --build
 ```
 
-To remove persistent database and vector-store data as well, use
-`podman compose down -v`. **This permanently deletes the PostgreSQL, ChromaDB,
-and pgAdmin volumes.**
+There is no need to manually start the frontend when using Compose.
 
-## Local development without Compose
+---
 
-Compose is the supported, simplest development path. Running the backend
-directly requires a reachable PostgreSQL database and ChromaDB instance, plus
-all required `.env` settings. When the backend runs on the host, set
-`DATABASE_URL` to use the host database name (for example `localhost`) and
-`CHROMA_HOST=localhost`, `CHROMA_PORT=8001`.
+# 13. PostgreSQL
 
-With Python 3.11 or newer:
+PostgreSQL runs in the `db` container.
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-Copy-Item .env.example .env
-# Edit .env with host-accessible service addresses and real credentials.
+From the host machine:
+
+```text
+Host: localhost
+Port: 5432
+```
+
+Inside the Docker network:
+
+```text
+Host: db
+Port: 5432
+```
+
+Database credentials are configured through `.env`.
+
+Example:
+
+```env
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+DATABASE_NAME=ai_chatbot
+```
+
+---
+
+# 14. Database Migrations
+
+Database migrations are managed using Alembic.
+
+The API container automatically runs:
+
+```bash
 alembic upgrade head
-uvicorn main:app --reload
 ```
 
-The web frontend is static content served by Nginx in Compose. For direct
-frontend development, serve the `frontend` directory with a static HTTP server
-on port `3000`; the frontend currently calls the API at
-`http://localhost:8000`.
+before starting Uvicorn.
 
-## Tests and code quality
+Therefore, normal startup:
 
-With the project dependencies installed:
+```bash
+docker compose up --build
+```
+
+automatically applies pending migrations.
+
+---
+
+# 15. Run Migrations Manually
+
+If you need to run migrations manually:
+
+```bash
+docker compose exec app alembic upgrade head
+```
+
+Check the current migration:
+
+```bash
+docker compose exec app alembic current
+```
+
+Show migration history:
+
+```bash
+docker compose exec app alembic history
+```
+
+---
+
+# 16. Creating a Migration
+
+After changing SQLAlchemy models:
+
+```bash
+docker compose exec app alembic revision --autogenerate -m "describe your change"
+```
+
+Review the generated migration carefully.
+
+Then apply it:
+
+```bash
+docker compose exec app alembic upgrade head
+```
+
+Do not blindly trust autogenerated migrations.
+
+Always inspect the migration before committing it.
+
+---
+
+# 17. Ingestion Worker
+
+Document ingestion runs in a separate worker process.
+
+The worker is defined in Docker Compose as:
+
+```yaml
+worker:
+  ...
+  command:
+    [
+      "python",
+      "worker.py"
+    ]
+```
+
+The worker starts automatically with:
+
+```bash
+docker compose up --build
+```
+
+Architecture:
+
+```text
+Document Upload
+      │
+      ▼
+FastAPI
+      │
+      ▼
+Create Ingestion Job
+      │
+      ▼
+PostgreSQL
+      │
+      ▼
+Ingestion Worker
+      │
+      ▼
+Ingestion Pipeline
+      │
+      ▼
+Vector Database
+```
+
+The API does not perform the long-running ingestion process itself.
+
+---
+
+# 18. Worker Logs
+
+To view only worker logs:
+
+```bash
+docker compose logs -f worker
+```
+
+This is useful when debugging document ingestion.
+
+Backend logs:
+
+```bash
+docker compose logs -f app
+```
+
+Frontend logs:
+
+```bash
+docker compose logs -f frontend
+```
+
+PostgreSQL logs:
+
+```bash
+docker compose logs -f db
+```
+
+ChromaDB logs:
+
+```bash
+docker compose logs -f chromadb
+```
+
+---
+
+# 19. Restart the Worker
+
+If the worker needs to be restarted:
+
+```bash
+docker compose restart worker
+```
+
+Or rebuild it:
+
+```bash
+docker compose up --build worker
+```
+
+Normally, you should not need to run:
+
+```bash
+python worker.py
+```
+
+directly during Docker-based development.
+
+Use the Compose-managed worker instead.
+
+---
+
+# 20. Stop the Application
+
+To stop all containers:
+
+```bash
+docker compose down
+```
+
+This stops the containers but keeps persistent Docker volumes.
+
+---
+
+# 21. Stop and Remove Volumes
+
+To completely reset local persistent data:
+
+```bash
+docker compose down -v
+```
+
+This removes:
+
+```text
+postgres_data
+chroma_data
+pgadmin_data
+```
+
+This means you will lose local:
+
+* PostgreSQL data
+* ChromaDB data
+* pgAdmin configuration
+
+Use this command carefully.
+
+---
+
+# 22. Rebuild Containers
+
+If dependencies or Docker configuration change:
+
+```bash
+docker compose build --no-cache
+```
+
+Then:
+
+```bash
+docker compose up
+```
+
+For normal code changes, a full rebuild is usually unnecessary because the source directory is mounted into the containers.
+
+---
+
+# 23. PostgreSQL — pgAdmin
+
+pgAdmin is included for local development and debugging.
+
+Open:
+
+```text
+http://localhost:5050
+```
+
+Default login:
+
+```text
+Email:
+admin@example.com
+
+Password:
+admin123
+```
+
+These values come from the Compose configuration.
+
+---
+
+# 24. Connecting pgAdmin to PostgreSQL
+
+When pgAdmin is running inside Docker, use the Docker service name.
+
+Create a server connection using:
+
+```text
+Host:
+db
+
+Port:
+5432
+
+Username:
+<POSTGRES_USER>
+
+Password:
+<POSTGRES_PASSWORD>
+
+Database:
+<DATABASE_NAME>
+```
+
+Do not use:
+
+```text
+localhost
+```
+
+for the PostgreSQL host from inside the pgAdmin container.
+
+---
+
+# 25. ChromaDB
+
+ChromaDB is used as the application's vector database.
+
+Inside Docker:
+
+```text
+chromadb:8000
+```
+
+From the host:
+
+```text
+http://localhost:8001
+```
+
+ChromaDB data is persisted in the Docker volume:
+
+```text
+chroma_data
+```
+
+---
+
+# 26. ChromaDB UI
+
+The project includes a ChromaDB UI for local development and debugging.
+
+Open:
+
+```text
+http://localhost:8090
+```
+
+The UI connects to:
+
+```text
+http://chromadb:8000
+```
+
+This UI is intended for development/debugging rather than application functionality.
+
+---
+
+# 27. Application Data vs Vector Data
+
+The project uses two different types of storage.
+
+### PostgreSQL
+
+Stores application/business data such as:
+
+```text
+users
+documents
+document versions
+ingestion jobs
+messages
+other relational data
+```
+
+### ChromaDB
+
+Stores vector-search data such as:
+
+```text
+document chunks
+embeddings
+chunk metadata
+```
+
+The two systems serve different purposes.
+
+Do not treat ChromaDB as a replacement for PostgreSQL.
+
+---
+
+# 28. RAG Architecture
+
+The detailed RAG implementation is documented separately.
+
+Read:
+
+```text
+app/rag/README.md
+```
+
+At a high level:
+
+```text
+Document
+   │
+   ▼
+Ingestion Job
+   │
+   ▼
+Worker
+   │
+   ▼
+Ingestion Pipeline
+   │
+   ├── Load
+   ├── Chunk
+   ├── Embed
+   └── Store in ChromaDB
+
+
+User Question
+   │
+   ▼
+FastAPI
+   │
+   ▼
+RAG Service
+   │
+   ├── Embed Query
+   ├── Retrieve from ChromaDB
+   └── Generate Answer
+           │
+           ▼
+       Azure OpenAI
+```
+
+For implementation details, component responsibilities, chunking, embeddings, retrieval, streaming, loaders, metadata, and vector-store behavior, use:
+
+```text
+app/rag/README.md
+```
+
+---
+
+# 29. Streaming Responses
+
+The application supports streaming responses from the backend.
+
+The backend uses Server-Sent Events (SSE) for streaming API responses.
+
+High-level flow:
+
+```text
+Frontend
+   │
+   │ HTTP request
+   ▼
+FastAPI
+   │
+   ▼
+RAG Service
+   │
+   ▼
+Azure OpenAI
+   │
+   │ streamed tokens
+   ▼
+FastAPI SSE
+   │
+   ▼
+Frontend
+```
+
+The detailed RAG streaming implementation is documented in:
+
+```text
+app/rag/README.md
+```
+
+---
+
+# 30. API Development
+
+API routes are located under:
+
+```text
+app/api/
+```
+
+Keep API responsibilities focused on:
+
+* request handling
+* validation
+* calling application services
+* returning responses
+
+Avoid putting database or RAG implementation directly into routers.
+
+---
+
+# 31. Services
+
+Application services contain business/application logic.
+
+For example:
+
+```text
+DocumentService
+MessageService
+RAGService
+```
+
+Services should coordinate application behavior without unnecessarily duplicating infrastructure implementation.
+
+Keep the architecture simple.
+
+Do not introduce additional abstraction layers unless there is a concrete reason.
+
+---
+
+# 32. Repositories
+
+Repositories handle database persistence.
+
+They are located under:
+
+```text
+app/repositories/
+```
+
+Examples:
+
+```text
+DocumentRepository
+IngestionJobRepository
+```
+
+Repositories should focus on database operations rather than HTTP or UI concerns.
+
+---
+
+# 33. Background Jobs
+
+Document ingestion uses PostgreSQL-backed ingestion jobs.
+
+The general job lifecycle is:
+
+```text
+QUEUED
+   │
+   ▼
+PROCESSING
+   │
+   ├── COMPLETED
+   │
+   └── FAILED
+```
+
+The worker claims queued jobs and processes them independently of the API process.
+
+Stale processing jobs can be recovered by the worker.
+
+This allows ingestion to continue even though it is separated from the HTTP request lifecycle.
+
+---
+
+# 34. Testing
+
+Run the test suite from the project environment.
+
+If tests are configured inside Docker:
+
+```bash
+docker compose exec app pytest
+```
+
+For a specific test:
+
+```bash
+docker compose exec app pytest tests/path/to/test_file.py
+```
+
+For a specific test function:
+
+```bash
+docker compose exec app pytest tests/path/to/test_file.py::test_name
+```
+
+Use the project's existing test configuration as the source of truth.
+
+---
+
+# 35. Code Quality
+
+Before opening a pull request:
+
+1. Run tests.
+2. Check imports.
+3. Check formatting/linting if configured.
+4. Review database migrations.
+5. Verify Docker Compose startup.
+6. Verify API health.
+7. Verify worker startup.
+8. Test document ingestion.
+9. Test question answering.
+10. Check logs for unexpected errors.
+
+---
+
+# 36. Useful Docker Commands
+
+### List containers
+
+```bash
+docker compose ps
+```
+
+### Start
+
+```bash
+docker compose up
+```
+
+### Start and rebuild
+
+```bash
+docker compose up --build
+```
+
+### Start in background
+
+```bash
+docker compose up -d
+```
+
+### Stop
+
+```bash
+docker compose down
+```
+
+### Stop and remove volumes
+
+```bash
+docker compose down -v
+```
+
+### View all logs
+
+```bash
+docker compose logs -f
+```
+
+### View one service
+
+```bash
+docker compose logs -f app
+```
+
+### Restart one service
+
+```bash
+docker compose restart worker
+```
+
+### Open a shell in the API container
+
+```bash
+docker compose exec app sh
+```
+
+### Open a shell in the worker
+
+```bash
+docker compose exec worker sh
+```
+
+### Check running containers
+
+```bash
+docker ps
+```
+
+---
+
+# 37. Development Workflow
+
+A typical development workflow is:
+
+## Step 1 — Pull the latest code
+
+```bash
+git pull
+```
+
+## Step 2 — Update environment if necessary
+
+Check:
+
+```text
+.env.example
+```
+
+and update your local:
+
+```text
+.env
+```
+
+## Step 3 — Start the stack
+
+```bash
+docker compose up --build
+```
+
+## Step 4 — Verify services
+
+Check:
+
+```text
+http://localhost:8000/health
+http://localhost:8000/docs
+http://localhost:3000
+http://localhost:5050
+http://localhost:8090
+```
+
+## Step 5 — Develop
+
+Modify application code normally.
+
+The API container uses:
+
+```text
+--reload
+```
+
+so FastAPI development changes are automatically reloaded.
+
+## Step 6 — Check worker
+
+Watch:
+
+```bash
+docker compose logs -f worker
+```
+
+when working on document ingestion.
+
+## Step 7 — Run tests
+
+```bash
+docker compose exec app pytest
+```
+
+## Step 8 — Commit changes
+
+```bash
+git status
+git add .
+git commit -m "describe the change"
+```
+
+---
+
+# 38. Git Workflow
+
+Before starting work:
+
+```bash
+git pull
+```
+
+Create a feature branch:
+
+```bash
+git checkout -b feature/<feature-name>
+```
+
+Example:
+
+```bash
+git checkout -b feature/document-ingestion
+```
+
+After making changes:
+
+```bash
+git status
+```
+
+Review the changes:
+
+```bash
+git diff
+```
+
+Stage:
+
+```bash
+git add .
+```
+
+Commit:
+
+```bash
+git commit -m "Add document ingestion support"
+```
+
+Push:
+
+```bash
+git push -u origin feature/document-ingestion
+```
+
+---
+
+# 39. What Should Not Be Committed
+
+Do not commit local secrets or generated runtime data.
+
+Typically, these should remain ignored:
+
+```text
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+node_modules/
+dist/
+build/
+```
+
+Do not commit:
+
+* API keys
+* Azure credentials
+* database passwords
+* local Docker volume data
+* generated temporary files
+* personal development configuration
+
+Use `.env.example` for documenting required environment variables without exposing secrets.
+
+---
+
+# 40. Troubleshooting
+
+## API container is not starting
+
+Check:
+
+```bash
+docker compose logs -f app
+```
+
+Common causes:
+
+* invalid `.env`
+* database unavailable
+* migration failure
+* missing Python dependency
+* invalid application configuration
+
+---
+
+## Worker is not processing jobs
+
+Check:
+
+```bash
+docker compose logs -f worker
+```
+
+Then verify:
+
+```bash
+docker compose ps
+```
+
+Make sure the worker is running.
+
+Also verify that:
+
+```text
+db
+chromadb
+```
+
+are healthy/available.
+
+---
+
+## Database connection error
+
+Inside Docker, verify that the database host is:
+
+```text
+db
+```
+
+not:
+
+```text
+localhost
+```
+
+Check PostgreSQL:
+
+```bash
+docker compose logs -f db
+```
+
+Check the connection environment:
+
+```text
+DATABASE_URL
+POSTGRES_USER
+POSTGRES_PASSWORD
+DATABASE_NAME
+```
+
+---
+
+## ChromaDB connection error
+
+Inside Docker, the application should connect to:
+
+```text
+chromadb:8000
+```
+
+From the host, ChromaDB is exposed at:
+
+```text
+localhost:8001
+```
+
+Check:
+
+```bash
+docker compose logs -f chromadb
+```
+
+---
+
+## Worker starts but jobs remain queued
+
+Check worker logs:
+
+```bash
+docker compose logs -f worker
+```
+
+Then inspect the ingestion job records in PostgreSQL.
+
+Also verify that the worker can connect to:
+
+```text
+db
+chromadb
+```
+
+and that the required environment variables are available to the worker.
+
+---
+
+## Frontend cannot reach backend
+
+Verify the backend is running:
+
+```text
+http://localhost:8000/health
+```
+
+Then check:
+
+```bash
+docker compose logs -f frontend
+```
+
+Verify the frontend API configuration.
+
+Remember that browser requests originate from the host/browser, while container-to-container requests use Docker service names.
+
+---
+
+## Migration problems
+
+Check:
+
+```bash
+docker compose exec app alembic current
+```
+
+Then:
+
+```bash
+docker compose exec app alembic history
+```
+
+If the local database is disposable and you want a clean development environment:
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+Be aware that this deletes local PostgreSQL and ChromaDB data.
+
+---
+
+# 41. Fresh Local Reset
+
+When you need a completely clean local environment:
+
+```bash
+docker compose down -v
+```
+
+Then:
+
+```bash
+docker compose up --build
+```
+
+This recreates:
+
+```text
+PostgreSQL
+ChromaDB
+pgAdmin
+FastAPI
+Worker
+Frontend
+```
+
+with fresh persistent volumes.
+
+Use this when debugging problems caused by stale local data.
+
+---
+
+# 42. Service URLs
+
+After startup, the main development URLs are:
+
+| Service     | URL                          |
+| ----------- | ---------------------------- |
+| Frontend    | http://localhost:3000        |
+| FastAPI     | http://localhost:8000        |
+| Swagger     | http://localhost:8000/docs   |
+| ReDoc       | http://localhost:8000/redoc  |
+| Health      | http://localhost:8000/health |
+| ChromaDB    | http://localhost:8001        |
+| ChromaDB UI | http://localhost:8090        |
+| pgAdmin     | http://localhost:5050        |
+| PostgreSQL  | localhost:5432               |
+
+---
+
+# 43. Docker Compose Architecture
+
+The current Compose setup intentionally separates the application processes:
+
+```text
+docker compose
+│
+├── db
+│   └── PostgreSQL
+│
+├── chromadb
+│   └── Vector database
+│
+├── chromadb-ui
+│   └── Chroma development UI
+│
+├── pgadmin
+│   └── PostgreSQL development UI
+│
+├── app
+│   └── FastAPI
+│
+├── worker
+│   └── Ingestion Worker
+│
+└── frontend
+    └── Web UI
+```
+
+The important distinction is:
+
+```text
+app
+└── HTTP/API responsibilities
+
+worker
+└── background ingestion responsibilities
+```
+
+FastAPI does not start the worker.
+
+Docker Compose manages both processes independently.
+
+---
+
+# 44. Adding a New Backend Feature
+
+When adding a backend feature, first identify the responsibility.
+
+A typical flow is:
+
+```text
+API Router
+    │
+    ▼
+Application Service
+    │
+    ▼
+Repository / RAG Component
+    │
+    ▼
+Database / Vector Store / External Service
+```
+
+Keep each layer focused.
+
+Avoid creating additional classes or abstraction layers just for the sake of abstraction.
+
+Prefer the simplest structure that clearly expresses the responsibility.
+
+---
+
+# 45. Adding or Changing RAG Functionality
+
+For RAG-related changes, first read:
+
+```text
+app/rag/README.md
+```
+
+That document contains the detailed RAG developer guide.
+
+It covers:
+
+* ingestion
+* loaders
+* chunking
+* embeddings
+* ChromaDB
+* retrieval
+* prompting
+* source information
+* streaming
+* document versions
+* metadata
+* RAG component responsibilities
+* extending the RAG system
+* troubleshooting
+
+Keep this root README focused on project-level development and operations.
+
+---
+
+# 46. Architecture Principles
+
+The project follows a few simple principles.
+
+### 1. Keep responsibilities clear
+
+Each component should have one understandable purpose.
+
+### 2. Keep API and worker processes separate
+
+The API should not run long-running ingestion work.
+
+### 3. Use PostgreSQL for application state
+
+Application entities and ingestion jobs belong in PostgreSQL.
+
+### 4. Use ChromaDB for vector search
+
+Embeddings and searchable chunks belong in the vector store.
+
+### 5. Keep RAG implementation inside `app/rag`
+
+RAG-specific components should not be scattered throughout the project.
+
+### 6. Avoid unnecessary abstraction
+
+Do not introduce factories, containers, managers, wrappers, or additional service layers unless there is a concrete need.
+
+### 7. Prefer explicit dependencies
+
+It should be easy for a developer to understand where a component comes from and what it depends on.
+
+### 8. Keep documentation close to the implementation
+
+Project-level setup belongs here.
+
+Detailed RAG documentation belongs in:
+
+```text
+app/rag/README.md
+```
+
+---
+
+# 47. New Developer Quick Start
+
+If you are joining the project for the first time:
+
+### 1. Clone
+
+```bash
+git clone <repository-url>
+cd AI_chatbot
+```
+
+### 2. Create environment file
+
+```bash
+cp .env.example .env
+```
+
+On Windows PowerShell:
 
 ```powershell
-python -m unittest discover -s tests\unit -p "test_*.py" -v
-ruff check .
+Copy-Item .env.example .env
 ```
 
-RAG unit tests mock infrastructure. To verify the live Azure OpenAI provider,
-set `RUN_AZURE_OPENAI_INTEGRATION_TESTS=1` and run:
+### 3. Configure `.env`
 
-```powershell
-$env:RUN_AZURE_OPENAI_INTEGRATION_TESTS = "1"
-python -m unittest discover -s tests\integration -p "test_*.py" -v
+Add the required database and Azure OpenAI settings.
+
+### 4. Start everything
+
+```bash
+docker compose up --build
 ```
 
-This sends a real greeting request to the configured Azure OpenAI deployment
-and requires valid Azure OpenAI settings in `.env`. It does not require
-PostgreSQL or ChromaDB, and may incur API usage charges. Without the opt-in
-environment variable, the integration test is skipped.
+### 5. Open the application
 
-## Troubleshooting
+```text
+Frontend:
+http://localhost:3000
 
-### Backend exits during startup
+API:
+http://localhost:8000
 
-Check that every required setting exists in `.env`. Inspect `podman compose
-logs app`; the application applies Alembic migrations before starting Uvicorn.
+Swagger:
+http://localhost:8000/docs
+```
 
-### PostgreSQL connection fails
+### 6. Check infrastructure
 
-Confirm `db` is healthy with `podman compose ps`, and that `POSTGRES_USER`,
-`POSTGRES_PASSWORD`, `DATABASE_NAME`, and the credentials in `DATABASE_URL`
-agree. Within the backend container, the database host must be `db`, not
-`localhost`. Do not append the database name to `DATABASE_URL`; the app adds it.
+```text
+pgAdmin:
+http://localhost:5050
 
-### ChromaDB connection fails
+ChromaDB UI:
+http://localhost:8090
+```
 
-Allow ChromaDB to finish starting. Inside Compose, use `CHROMA_HOST=chromadb`
-and `CHROMA_PORT=8000`. Port `8001` is only for connections from the host.
+### 7. Check worker
 
-### Google sign-in fails
+```bash
+docker compose logs -f worker
+```
 
-Verify Google client credentials, the exact callback URI
-`http://localhost:8000/auth/google/callback`, and that `FRONTEND_URL` matches
-the browser origin.
+### 8. Run tests
 
-### Document uploads do not appear in answers
+```bash
+docker compose exec app pytest
+```
 
-Check backend logs for ingestion errors. The worker runs in the backend process,
-and ingestion can take time on first startup while the embedding model is
-downloaded. Verify that the file is supported and contains extractable text.
-Image OCR and scans without embedded text are not supported.
+You are now ready to develop.
 
-### Azure OpenAI errors
+---
 
-Verify the endpoint, API key, deployment name, and API version. The deployment
-must be a chat model supported by the configured Azure OpenAI client.
+# 48. Further Documentation
+
+For detailed RAG implementation and development guidance:
+
+```text
+app/rag/README.md
+```
+
+For database migrations:
+
+```text
+alembic/
+```
+
+For backend API implementation:
+
+```text
+app/api/
+```
+
+For database persistence:
+
+```text
+app/repositories/
+```
+
+For background processing:
+
+```text
+app/workers/
+```
+
+For frontend development:
+
+```text
+frontend/
+```
+
+---
+
+# 49. Final Development Model
+
+The project can be understood with this simple model:
+
+```text
+                    USER
+                     │
+                     ▼
+                 FRONTEND
+                     │
+                     ▼
+                  FASTAPI
+                 /       \
+                /         \
+               ▼           ▼
+          PostgreSQL     RAG Service
+               ▲             │
+               │             ▼
+               │          ChromaDB
+               │             │
+               │             ▼
+               │        Azure OpenAI
+               │
+               │
+        Ingestion Jobs
+               ▲
+               │
+          Ingestion Worker
+               │
+               ▼
+       Ingestion Pipeline
+```
+
+Document ingestion:
+
+```text
+Upload
+  ↓
+API
+  ↓
+Ingestion Job
+  ↓
+PostgreSQL
+  ↓
+Worker
+  ↓
+Ingestion Pipeline
+  ↓
+ChromaDB
+```
+
+Question answering:
+
+```text
+Question
+  ↓
+API
+  ↓
+RAG Service
+  ↓
+ChromaDB
+  ↓
+Azure OpenAI
+  ↓
+Streaming Response
+  ↓
+Frontend
+```
+
+This separation keeps the system understandable:
+
+```text
+FastAPI  → HTTP/API
+Worker   → background ingestion
+Postgres → application state
+Chroma   → vector search
+RAG      → retrieval + generation
+Frontend → user interface
+```
+
+---
+
+# 50. Recommended First Steps for New Developers
+
+After getting the project running:
+
+1. Open the Swagger API:
+
+   ```text
+   http://localhost:8000/docs
+   ```
+
+2. Open the frontend:
+
+   ```text
+   http://localhost:3000
+   ```
+
+3. Upload a test document.
+
+4. Watch the worker:
+
+   ```bash
+   docker compose logs -f worker
+   ```
+
+5. Inspect PostgreSQL using pgAdmin:
+
+   ```text
+   http://localhost:5050
+   ```
+
+6. Inspect vector data using ChromaDB UI:
+
+   ```text
+   http://localhost:8090
+   ```
+
+7. Ask a question through the application.
+
+8. Read the detailed RAG guide:
+
+   ```text
+   app/rag/README.md
+   ```
+
+This gives a new developer a practical understanding of how the complete system works before they start modifying individual components.
+
+---
+
+# 51. Summary
+
+The project uses a simple multi-service architecture:
+
+```text
+Frontend
+   │
+   ▼
+FastAPI
+   │
+   ├──────────────► PostgreSQL
+   │
+   └──────────────► RAG
+                       │
+                       ├── ChromaDB
+                       │
+                       └── Azure OpenAI
+
+Document Upload
+   │
+   ▼
+PostgreSQL Job
+   │
+   ▼
+Separate Worker
+   │
+   ▼
+Ingestion Pipeline
+   │
+   ▼
+ChromaDB
+```
+
+The complete local environment is managed by:
+
+```bash
+docker compose up --build
+```
+
+The API and worker are separate processes.
+
+The root README documents **project setup and developer operations**.
+
+The RAG README documents **RAG implementation and development**.
+
+Keep both responsibilities separate so the documentation remains easy to navigate and maintain.

@@ -1,188 +1,1683 @@
-# RAG subsystem
+# RAG Developer Guide
 
-This guide documents the repository's retrieval-augmented generation
-implementation: how uploaded files are ingested, how their chunks are stored
-and retrieved, how chat answers are generated, and what is currently not
-implemented.
+This document explains the RAG architecture, component responsibilities, ingestion flow, retrieval flow, streaming flow, and development guidelines for this project.
 
-For full application setup, environment configuration, and Compose commands,
-start with the [root README](../../README.md).
+The goal is to keep the RAG implementation **simple, understandable, and easy to maintain** without introducing unnecessary abstraction layers.
 
-## Overview
+---
+
+## 1. What is RAG?
+
+RAG stands for **Retrieval-Augmented Generation**.
+
+Instead of asking the LLM to answer a question using only its trained knowledge, the application first retrieves relevant information from the application's document collection and then gives that information to the LLM as context.
+
+The basic flow is:
 
 ```text
-Document upload
-    │
-    ├─ store file and create ingestion job in PostgreSQL
-    ▼
-Background ingestion worker
-    ├─ load/extract document text
-    ├─ split text into overlapping chunks
-    ├─ embed chunks with Sentence Transformers
-    └─ upsert vectors and metadata into ChromaDB
-
-Chat question
-    ├─ embed the question with the same embedding provider
-    ├─ search ChromaDB filtered to the authenticated user
-    ├─ build a context prompt from the retrieved chunks
-    └─ generate an answer with Azure OpenAI
+User Question
+      |
+      v
+Generate Query Embedding
+      |
+      v
+Search Chroma
+      |
+      v
+Relevant Document Chunks
+      |
+      v
+Build Prompt With Context
+      |
+      v
+Azure OpenAI
+      |
+      v
+Answer
 ```
 
-PostgreSQL stores file bytes, document metadata, and ingestion-job state.
-ChromaDB stores chunk text, metadata, and vectors. Documents are not indexed
-synchronously in the upload request; the API stores each upload and a worker
-processes the queued job in the backend process.
+For document ingestion, the flow works in the opposite direction:
 
-## Runtime components
-
-| Component | Implementation | Responsibility |
-| --- | --- | --- |
-| Loader selection | `loaders/detector.py`, `loaders/registry.py` | Detect the source type and choose its loader |
-| File loaders | `loaders/` | Extract text and preserve source metadata |
-| Chunking | `chunking/chunker.py` | Split documents into overlapping chunks and assign indexes |
-| Embedding service | `embeddings/` | Validate text and call the selected embedding provider |
-| Ingestion pipeline | `ingestion/pipeline.py` | Load, chunk, embed, and index batches |
-| Job service and worker | `ingestion/service.py`, `../workers/ingestion_worker.py` | Process jobs, update stages/progress, record completion/failure |
-| Vector store | `vectorstore/` | Upsert, search, and remove chunks in ChromaDB |
-| Retriever | `retrieval/retriever.py` | Embed the query and apply ownership/document filters |
-| Generation | `generation/service.py`, `llm/` | Build the context prompt and call Azure OpenAI |
-| Composition | `container.py` | Construct the shared providers and services |
-
-The worker is started and stopped by the FastAPI
-[application lifespan](../../main.py). It polls the job table, claims queued
-jobs, and recovers jobs that remain in processing beyond its stale-job
-threshold.
-
-## Supported sources
-
-### Current file-upload flow
-
-| Type | Extensions |
-| --- | --- |
-| PDF | `.pdf` |
-| Word document | `.docx` |
-| Excel workbook | `.xlsx` |
-| Text | `.txt`, `.md`, `.csv`, `.log` |
-
-Source detection uses the supplied MIME type and/or filename. A file can be
-accepted for upload but still fail ingestion if it is corrupt, unsupported, or
-contains no extractable text.
-
-### Not supported by document upload
-
-- Images: OCR is not implemented. Image uploads are rejected before job
-  creation.
-- Legacy `.doc` and `.xls` files.
-- URL ingestion or raw text ingestion through the public API. URL and text
-  loaders are registered internally, but there are no corresponding document
-  creation endpoints.
-- Scanned PDFs with no embedded text layer.
-
-## Ingestion lifecycle
-
-1. `POST /documents/` or `PUT /documents/{document_id}/file` stores a document
-   version and queues an ingestion job in PostgreSQL.
-2. The worker claims a queued job, checks that the document is active and still
-   has the version recorded by the job, then writes its bytes to a temporary
-   file for the loader.
-3. The loader yields LangChain `Document` values. Source metadata includes the
-   document ID, version, owner ID, filename, and MIME type.
-4. `DocumentChunker` splits the content. Defaults are **1,000 characters per
-   chunk**, **150 characters of overlap**, and **32 chunks per embedding/index
-   batch**.
-5. Each batch is embedded and upserted to ChromaDB. Chunk IDs are stable for a
-   document version and chunk number:
-   `document_id:v<version>:chunk-<index>`.
-6. After indexing, the service verifies that the document is still active and
-   the indexed version is still current, then removes older chunks.
-7. The job is marked complete. If extraction, embedding, or indexing fails,
-   the worker records the failure and logs the error.
-
-An empty extraction is treated as a failed ingestion. It does not remove a
-previously indexed version. If a document is archived or deleted, its vectors
-are removed from ChromaDB. If the document changes during processing, chunks
-from the outdated job are removed.
-
-Job stage and chunk progress are stored in PostgreSQL, but there is currently
-no public ingestion-job status endpoint. Use backend logs and database records
-to diagnose a queued or failed job.
-
-## Retrieval and answer generation
-
-`Retriever.retrieve()` validates the query parameters, embeds a non-empty
-question, and searches ChromaDB. Every chat retrieval includes a `user_id`
-filter so one user's chunks are not returned for another user. An optional
-`document_id` filter is supported internally, but the current chat endpoint
-does not expose document selection: it searches the signed-in user's indexed
-documents.
-
-The Chroma collection is configured by `CHROMA_COLLECTION_NAME` (default
-`documents`). The application supplies normalized vectors directly; Chroma's
-default embedding function is not used. The default query count is **5 chunks**.
-
-The generation service formats retrieved chunk text with source labels and
-instructs Azure OpenAI to answer from the context without inventing unsupported
-facts. The message streaming endpoint uses Azure OpenAI's asynchronous
-`astream()` API and forwards each generated text chunk as an SSE `token` event
-as it arrives. The terminal `done` event includes the complete answer, whether
-retrieval provided context, and source records with document ID/version,
-chunk ID, filename, and retrieval score. Non-streaming callers can use
-`RAGService.answer()` to receive the structured `RAGAnswer` directly.
-
-When no chunks are found, the generation prompt tells the model that no
-relevant context was found and to identify insufficient context; the returned
-answer has an empty `sources` list and `has_context` set to `false`.
-
-## Configuration
-
-RAG uses the main application's `.env` file:
-
-| Setting | Default / Compose value | Purpose |
-| --- | --- | --- |
-| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Sentence Transformers model used for documents and queries |
-| `CHROMA_HOST` | `chromadb` | Chroma hostname from inside Compose |
-| `CHROMA_PORT` | `8000` | Chroma port from inside Compose |
-| `CHROMA_COLLECTION_NAME` | `documents` | Chroma collection |
-| `AZURE_OPENAI_ENDPOINT` | Required | Azure OpenAI resource endpoint |
-| `AZURE_OPENAI_API_KEY` | Required | Azure OpenAI credential |
-| `AZURE_OPENAI_DEPLOYMENT` | Required | Chat model deployment |
-| `AZURE_OPENAI_API_VERSION` | Required | Azure OpenAI API version |
-
-See [`.env.example`](../../.env.example) for the complete template. On first
-startup the Sentence Transformers model may need to be downloaded; the backend
-requires outbound network access and enough disk space. For host-run
-development, use Chroma at `localhost:8001`; within Compose, use
-`chromadb:8000`.
-
-## Development and tests
-
-From the repository root, run:
-
-```powershell
-python -m unittest discover -s tests\unit -p "test_*.py" -v
+```text
+Document
+   |
+   v
+Loader
+   |
+   v
+Document Chunks
+   |
+   v
+Embeddings
+   |
+   v
+Chroma
 ```
 
-RAG unit tests mock ChromaDB, model inference, PostgreSQL, and Azure OpenAI.
-They verify component contracts and metadata/filter behavior, but do not prove
-that external services are reachable. To perform a live check:
+These two flows are independent.
 
-1. Start Compose and confirm services with `podman compose ps`.
-2. Follow backend logs with `podman compose logs -f app`.
-3. Upload a small text-based PDF, DOCX, XLSX, or text file.
-4. Wait for ingestion, then ask a question answered by that file.
-5. Confirm ingestion completed in the logs and the answer uses its content.
+---
 
-## Operational notes and limitations
+# 2. High-Level Architecture
 
-- The worker runs inside each backend process. Multiple backend replicas
-  therefore run multiple workers; PostgreSQL row locking with `skip_locked`
-  coordinates job claiming.
-- PostgreSQL and ChromaDB do not share a transaction. A new version is indexed
-  first, then checked for current/active status, and older vectors are removed.
-  A process failure between vector writes and job completion may require retry
-  or operator inspection.
-- The public API does not expose ingestion status or vector-store health.
-- Changing the embedding model requires re-embedding existing documents. A
-  Chroma collection must not mix incompatible vector dimensions or embedding
-  spaces.
-- Chunk sizes are character-based, not tokenizer-token-based.
+The application has two separate runtime processes.
+
+### API process
+
+The API handles:
+
+* Authentication
+* Users
+* Conversations
+* Messages
+* Document uploads
+* Creating ingestion jobs
+* RAG question answering
+* Streaming answers
+
+### Worker process
+
+The worker handles:
+
+* Finding queued ingestion jobs
+* Claiming jobs
+* Running document ingestion
+* Updating ingestion progress
+* Marking jobs as completed or failed
+* Recovering stale jobs
+
+The API does **not** start the ingestion worker.
+
+---
+
+# 3. Runtime Architecture
+
+```text
+                    ┌──────────────────────┐
+                    │      FastAPI API     │
+                    │       main.py        │
+                    └──────────┬───────────┘
+                               |
+              ┌────────────────┴────────────────┐
+              |                                 |
+              v                                 v
+       Document Upload                     Message API
+              |                                 |
+              v                                 v
+       DocumentService                    MessageService
+              |                                 |
+              v                                 v
+       IngestionJob                    RAGService
+        QUEUED state                       |
+                                             |
+                                             v
+                                   Embedder + Chroma
+                                             |
+                                             v
+                                       Azure OpenAI
+                                             |
+                                             v
+                                          SSE
+```
+
+The worker is a separate process:
+
+```text
+                    ┌──────────────────────┐
+                    │      worker.py       │
+                    └──────────┬───────────┘
+                               |
+                               v
+                    ┌──────────────────────┐
+                    │  IngestionWorker     │
+                    └──────────┬───────────┘
+                               |
+                               v
+                    ┌──────────────────────┐
+                    │ IngestionPipeline    │
+                    └──────────┬───────────┘
+                               |
+             ┌─────────────────┼─────────────────┐
+             |                 |                 |
+             v                 v                 v
+           Loader           Chunker           Embedder
+                                               |
+                                               v
+                                             Chroma
+```
+
+---
+
+# 4. Project Structure
+
+The RAG code is intentionally kept flat.
+
+```text
+app/rag/
+├── azure_openai.py
+├── chroma.py
+├── chunker.py
+├── embedder.py
+├── ingestion_pipeline.py
+├── service.py
+├── loaders/
+│   ├── base.py
+│   ├── detector.py
+│   ├── docx.py
+│   ├── image.py
+│   ├── pdf.py
+│   ├── registry.py
+│   ├── text.py
+│   ├── url.py
+│   ├── xlsx.py
+│   └── __init__.py
+├── models/
+│   ├── entities.py
+│   ├── enums.py
+│   └── results.py
+└── __init__.py
+```
+
+Worker code:
+
+```text
+app/workers/
+└── ingestion_worker.py
+```
+
+Worker entry point:
+
+```text
+worker.py
+```
+
+API entry point:
+
+```text
+main.py
+```
+
+---
+
+# 5. RAG Components
+
+The RAG implementation has a small number of components.
+
+## `azure_openai.py`
+
+Responsible for communication with Azure OpenAI.
+
+It provides:
+
+```python
+generate()
+```
+
+for normal non-streaming generation and:
+
+```python
+stream()
+```
+
+for true streaming generation.
+
+The streaming implementation uses:
+
+```python
+AzureChatOpenAI.astream()
+```
+
+Therefore tokens are received from Azure OpenAI incrementally.
+
+---
+
+## `embedder.py`
+
+Responsible for converting text into vector embeddings.
+
+It provides:
+
+```python
+embed_documents()
+```
+
+for document chunks and:
+
+```python
+embed_query()
+```
+
+for user questions.
+
+The current implementation uses:
+
+```text
+SentenceTransformer
+```
+
+and normalizes embeddings before returning them.
+
+---
+
+## `chunker.py`
+
+Responsible for splitting loaded documents into smaller chunks.
+
+The project uses:
+
+```text
+RecursiveCharacterTextSplitter
+```
+
+The chunker supports:
+
+* Chunk size
+* Chunk overlap
+* Chunk metadata
+* Batch iteration
+
+Example:
+
+```text
+Large Document
+      |
+      v
+Chunk 0
+Chunk 1
+Chunk 2
+Chunk 3
+...
+```
+
+Chunking is performed before embeddings are generated.
+
+---
+
+## `chroma.py`
+
+Responsible for vector storage and vector search.
+
+The `ChromaVectorStore` handles:
+
+* Creating/accessing the Chroma collection
+* Upserting document chunks
+* Vector similarity search
+* Filtering results
+* Deleting document vectors
+* Deleting document versions
+* Removing obsolete versions
+
+Chroma is the vector database used by the application.
+
+---
+
+## `loaders/`
+
+Loaders convert different document sources into LangChain `Document` objects.
+
+Supported loaders currently include:
+
+```text
+PDF
+DOCX
+XLSX
+Text
+Image
+URL
+```
+
+The loader system contains:
+
+```text
+base.py
+detector.py
+registry.py
+```
+
+The detector determines the source type.
+
+The registry selects the appropriate loader.
+
+The pipeline then uses the loader to read the document.
+
+---
+
+# 6. Ingestion Architecture
+
+Document ingestion is asynchronous from the API's perspective.
+
+The upload request does **not** perform document parsing, chunking, embedding, and vector indexing directly.
+
+Instead:
+
+```text
+Upload
+  |
+  v
+DocumentService
+  |
+  v
+Create Document
+  |
+  v
+Create IngestionJob
+  |
+  v
+QUEUED
+```
+
+The API can return after the job has been committed.
+
+The worker later processes the job.
+
+---
+
+# 7. Complete Ingestion Flow
+
+The complete ingestion flow is:
+
+```text
+                    Document Upload
+                           |
+                           v
+                    DocumentService
+                           |
+                           v
+                     Database
+                           |
+                           v
+                 IngestionJob = QUEUED
+                           |
+                           |
+                 separate worker process
+                           |
+                           v
+                    IngestionWorker
+                           |
+                           v
+                  Claim queued job
+                           |
+                           v
+                  IngestionPipeline
+                           |
+                           v
+                    Detect source
+                           |
+                           v
+                        Loader
+                           |
+                           v
+                     Documents
+                           |
+                           v
+                       Chunker
+                           |
+                           v
+                      Chunks
+                           |
+                           v
+                       Embedder
+                           |
+                           v
+                     Embeddings
+                           |
+                           v
+                        Chroma
+```
+
+---
+
+# 8. `IngestionWorker`
+
+The worker is intentionally small.
+
+Its responsibility is queue management.
+
+It:
+
+1. Polls the database.
+2. Recovers stale processing jobs.
+3. Claims the next queued job.
+4. Calls `IngestionPipeline`.
+5. Marks the job as completed when ingestion succeeds.
+6. Marks the job as failed when ingestion raises an error.
+7. Continues polling.
+
+The worker does **not** contain:
+
+* Loader creation
+* Chunking logic
+* Embedding logic
+* Chroma indexing logic
+* Document parsing logic
+
+Those responsibilities belong to `IngestionPipeline`.
+
+---
+
+# 9. `worker.py`
+
+`worker.py` is only the executable entry point for the worker process.
+
+Conceptually:
+
+```text
+worker.py
+   |
+   v
+IngestionPipeline
+   |
+   v
+IngestionWorker
+   |
+   v
+run_forever()
+```
+
+Start it separately from the API:
+
+```bash
+python worker.py
+```
+
+Do not start it from FastAPI lifespan.
+
+---
+
+# 10. `IngestionPipeline`
+
+`IngestionPipeline` is the main ingestion component.
+
+It owns the technical ingestion dependencies required to process a document:
+
+```text
+LoaderRegistry
+DocumentChunker
+Embedder
+ChromaVectorStore
+```
+
+This keeps component construction and ingestion execution together instead of spreading it across multiple service/container classes.
+
+The pipeline performs:
+
+```text
+Source Detection
+      ↓
+Loader Selection
+      ↓
+Document Loading
+      ↓
+Chunking
+      ↓
+Embedding
+      ↓
+Vector Indexing
+```
+
+It also handles ingestion-specific progress callbacks.
+
+---
+
+# 11. Why There Is No `IngestionService`
+
+There is intentionally no separate:
+
+```text
+IngestionService
+```
+
+layer.
+
+The previous architecture could have looked like:
+
+```text
+Worker
+  ↓
+IngestionService
+  ↓
+IngestionPipeline
+  ↓
+Loader / Chunker / Embedder / Chroma
+```
+
+That adds another layer without providing enough value.
+
+The simplified architecture is:
+
+```text
+Worker
+  ↓
+IngestionPipeline
+  ↓
+Loader / Chunker / Embedder / Chroma
+```
+
+This makes the ownership clearer.
+
+### Worker
+
+Responsible for:
+
+```text
+Job queue
+Claim
+Retry/recovery
+Completed/failed state
+Polling
+```
+
+### Pipeline
+
+Responsible for:
+
+```text
+Document ingestion
+Loading
+Chunking
+Embedding
+Indexing
+Ingestion progress
+```
+
+---
+
+# 12. Ingestion Job Lifecycle
+
+An ingestion job normally moves through these states:
+
+```text
+QUEUED
+   |
+   v
+PROCESSING
+   |
+   +-------> COMPLETED
+   |
+   +-------> FAILED
+```
+
+The worker claims a `QUEUED` job and changes it to `PROCESSING`.
+
+The pipeline updates the ingestion stage while processing.
+
+Possible stages include:
+
+```text
+QUEUED
+LOADING
+CHUNKING
+EMBEDDING
+INDEXING
+COMPLETED
+FAILED
+```
+
+---
+
+# 13. Stale Job Recovery
+
+The worker also protects against jobs becoming permanently stuck.
+
+For example:
+
+```text
+PROCESSING
+    |
+    | worker crashes
+    |
+    v
+stale job
+```
+
+On a later worker cycle, stale processing jobs are recovered:
+
+```text
+PROCESSING
+    |
+    v
+stale
+    |
+    v
+QUEUED
+```
+
+The job can then be processed again.
+
+This logic belongs to `IngestionWorker` because it is queue/job management rather than document processing.
+
+---
+
+# 14. Document Versioning
+
+Documents have versions.
+
+For example:
+
+```text
+Document A
+    version 1
+```
+
+After the file is updated:
+
+```text
+Document A
+    version 2
+```
+
+The vector store keeps version information in chunk metadata.
+
+A chunk ID follows this pattern:
+
+```text
+{document_id}:v{document_version}:chunk-{chunk_index}
+```
+
+Example:
+
+```text
+123:v2:chunk-15
+```
+
+This makes vector records unique across document versions.
+
+---
+
+# 15. Handling Document Updates
+
+When a document file is updated:
+
+```text
+Document version 1
+        |
+        v
+Update file
+        |
+        v
+Document version 2
+        |
+        v
+Create new ingestion job
+        |
+        v
+Worker processes version 2
+```
+
+After successful ingestion, obsolete vector versions can be removed.
+
+The pipeline also validates that the document version did not change unexpectedly while ingestion was running.
+
+---
+
+# 16. Handling Document Deletion and Archive
+
+When a document is deleted or archived, its vectors must also be removed from Chroma.
+
+The vector store provides:
+
+```python
+delete_document()
+```
+
+for removing all vectors belonging to a document.
+
+It also provides:
+
+```python
+delete_document_version()
+```
+
+for removing one specific version.
+
+And:
+
+```python
+delete_obsolete_document_versions()
+```
+
+for removing older versions after the current version has been successfully indexed.
+
+---
+
+# 17. Metadata
+
+Every indexed chunk contains metadata.
+
+Important metadata includes:
+
+```text
+document_id
+document_version
+user_id
+file_name
+mime_type
+source_type
+chunk_index
+```
+
+Example:
+
+```python
+{
+    "document_id": "...",
+    "document_version": 1,
+    "user_id": "...",
+    "file_name": "example.pdf",
+    "mime_type": "application/pdf",
+    "source_type": "pdf",
+    "chunk_index": 5,
+}
+```
+
+This metadata is important for:
+
+* Filtering retrieval by user
+* Filtering retrieval by document
+* Identifying sources
+* Version management
+* Deleting document vectors
+
+---
+
+# 18. Question Answering Flow
+
+The question-answering flow is separate from ingestion.
+
+```text
+User Question
+      |
+      v
+Message API
+      |
+      v
+MessageService
+      |
+      v
+RAGService
+      |
+      v
+Embed Query
+      |
+      v
+Search Chroma
+      |
+      v
+Retrieved Chunks
+      |
+      v
+Build Prompt
+      |
+      v
+Azure OpenAI
+      |
+      v
+Answer
+```
+
+The RAG service does not load or chunk documents.
+
+Documents are already indexed by the ingestion pipeline.
+
+---
+
+# 19. `RAGService`
+
+`RAGService` is responsible for question answering.
+
+It coordinates:
+
+```text
+Embedder
+ChromaVectorStore
+AzureOpenAI
+```
+
+Its main operations are:
+
+```python
+answer()
+```
+
+and:
+
+```python
+stream_answer()
+```
+
+The service:
+
+1. Validates the question.
+2. Creates the query embedding.
+3. Searches Chroma.
+4. Builds the context.
+5. Builds the LLM prompt.
+6. Calls Azure OpenAI.
+7. Builds source information.
+8. Returns the answer.
+
+---
+
+# 20. Retrieval
+
+For every question:
+
+```text
+Question
+   |
+   v
+Embedder.embed_query()
+   |
+   v
+Query Embedding
+   |
+   v
+ChromaVectorStore.search()
+```
+
+The search is filtered by:
+
+```text
+user_id
+```
+
+and optionally:
+
+```text
+document_id
+```
+
+This prevents retrieval from returning unrelated users' document chunks.
+
+---
+
+# 21. Top-K Retrieval
+
+The RAG service uses `top_k` to control how many chunks are retrieved.
+
+Example:
+
+```python
+top_k=5
+```
+
+means the vector store attempts to return the five most relevant chunks.
+
+The default should remain small enough to keep the prompt focused.
+
+---
+
+# 22. Prompt Construction
+
+The retrieved chunks are converted into context.
+
+Conceptually:
+
+```text
+Context:
+
+[Source 1: document.pdf]
+Relevant text...
+
+[Source 2: manual.pdf]
+Relevant text...
+
+Question:
+How does feature X work?
+
+Answer:
+```
+
+The prompt instructs the model to:
+
+* Use the provided context as the primary source.
+* Avoid inventing unsupported information.
+* Clearly say when the context is insufficient.
+* Keep the response concise and relevant.
+
+---
+
+# 23. Source Information
+
+The RAG service also returns source information for retrieved chunks.
+
+Each source contains information such as:
+
+```text
+document_id
+document_version
+chunk_id
+file_name
+score
+```
+
+This allows the API/client to understand which documents contributed to the answer.
+
+---
+
+# 24. True Streaming
+
+The application uses actual Azure OpenAI streaming.
+
+The flow is:
+
+```text
+Azure OpenAI
+      |
+      | token/chunk
+      v
+AzureOpenAI.stream()
+      |
+      v
+RAGService.stream_answer()
+      |
+      v
+MessageService
+      |
+      v
+SSE
+      |
+      v
+Client
+```
+
+The provider uses:
+
+```python
+AzureChatOpenAI.astream()
+```
+
+The backend does not wait for the entire answer before streaming.
+
+---
+
+# 25. SSE Streaming
+
+The message API exposes the response as:
+
+```text
+text/event-stream
+```
+
+The client receives answer chunks incrementally.
+
+Conceptually:
+
+```text
+data: {"type":"token","content":"Hello"}
+
+data: {"type":"token","content":" there"}
+
+data: {"type":"token","content":"!"}
+
+data: {"type":"done", ...}
+```
+
+The exact event format is controlled by `MessageService`.
+
+---
+
+# 26. API and Worker Separation
+
+This separation is intentional.
+
+### API process
+
+```text
+main.py
+```
+
+Handles:
+
+```text
+HTTP
+Authentication
+Documents
+Messages
+RAG queries
+SSE
+```
+
+### Worker process
+
+```text
+worker.py
+```
+
+Handles:
+
+```text
+Ingestion jobs
+Document processing
+Vector indexing
+Job recovery
+```
+
+The API does not perform heavy document ingestion during the upload request.
+
+The worker does not expose HTTP endpoints.
+
+---
+
+# 27. Starting the Application
+
+Start the API:
+
+```bash
+uvicorn main:app --reload
+```
+
+Start the worker separately:
+
+```bash
+python worker.py
+```
+
+Both processes need access to:
+
+```text
+PostgreSQL
+Chroma
+Embedding model
+Azure OpenAI configuration
+```
+
+depending on which operations they perform.
+
+---
+
+# 28. API and Worker Communication
+
+The API and worker communicate through the database.
+
+The API creates:
+
+```text
+IngestionJob
+status = QUEUED
+```
+
+The worker queries the database for queued jobs.
+
+Therefore there is no direct API-to-worker HTTP call.
+
+```text
+API
+ |
+ | INSERT ingestion job
+ v
+Database
+ |
+ | worker polls
+ v
+Worker
+ |
+ | process document
+ v
+Chroma
+```
+
+This makes the worker independently scalable.
+
+---
+
+# 29. Multiple Workers
+
+The ingestion job repository uses database row locking with:
+
+```python
+with_for_update(skip_locked=True)
+```
+
+This allows multiple workers to safely compete for jobs.
+
+Conceptually:
+
+```text
+                Database
+                   |
+        ┌──────────┼──────────┐
+        |          |          |
+        v          v          v
+    Worker 1   Worker 2   Worker 3
+        |          |          |
+        v          v          v
+      Job A      Job B      Job C
+```
+
+A worker does not accidentally process the same queued job as another worker.
+
+---
+
+# 30. Component Responsibilities
+
+Keep responsibilities simple.
+
+| Component           | Responsibility                               |
+| ------------------- | -------------------------------------------- |
+| `AzureOpenAI`       | Azure OpenAI generation and streaming        |
+| `Embedder`          | Generate document/query embeddings           |
+| `DocumentChunker`   | Split documents into chunks                  |
+| `ChromaVectorStore` | Store/search/delete vectors                  |
+| `LoaderRegistry`    | Select the correct document loader           |
+| Loaders             | Read individual source formats               |
+| `IngestionPipeline` | Complete document ingestion flow             |
+| `IngestionWorker`   | Poll and process ingestion jobs              |
+| `RAGService`        | Retrieve context and generate answers        |
+| `DocumentService`   | Document CRUD and creation of ingestion jobs |
+| `MessageService`    | Message handling and SSE response            |
+
+---
+
+# 31. What Should NOT Be Added
+
+Keep the RAG architecture simple.
+
+Do not introduce additional layers such as:
+
+```text
+RAGContainer
+RAGFactory
+IngestionService
+RetrievalService
+GenerationService
+EmbeddingService
+VectorStoreService
+LLMService
+```
+
+unless there is a concrete requirement for them.
+
+The existing components already have clear responsibilities.
+
+Prefer:
+
+```text
+Worker
+  ↓
+IngestionPipeline
+```
+
+over:
+
+```text
+Worker
+  ↓
+Service
+  ↓
+Pipeline
+  ↓
+Factory
+  ↓
+Container
+  ↓
+Components
+```
+
+The goal is readable code, not maximum abstraction.
+
+---
+
+# 32. Dependency Construction
+
+There are two different dependency contexts.
+
+## API
+
+The API needs the components required for question answering.
+
+Conceptually:
+
+```text
+RAGService
+ ├── Embedder
+ ├── ChromaVectorStore
+ └── AzureOpenAI
+```
+
+These can be provided through FastAPI dependencies.
+
+## Worker
+
+The worker needs the ingestion components.
+
+Conceptually:
+
+```text
+IngestionPipeline
+ ├── LoaderRegistry
+ ├── DocumentChunker
+ ├── Embedder
+ └── ChromaVectorStore
+```
+
+The important rule is:
+
+**The worker should not contain the detailed construction of every RAG component.**
+
+The pipeline owns the ingestion dependencies.
+
+---
+
+# 33. Why API and Worker Dependencies Are Separate
+
+The API does not need:
+
+```text
+LoaderRegistry
+DocumentChunker
+```
+
+to answer a question.
+
+The worker does not need:
+
+```text
+AzureOpenAI
+```
+
+to ingest a document.
+
+Keeping the two flows separate avoids unnecessary initialization and keeps each process focused.
+
+---
+
+# 34. Error Handling
+
+Ingestion errors should cause the job to become:
+
+```text
+FAILED
+```
+
+The worker catches processing exceptions and records the error message on the ingestion job.
+
+The worker then continues processing future jobs.
+
+A single failed document should not terminate the worker process.
+
+---
+
+# 35. Empty Documents
+
+If a loader produces no usable text, the ingestion pipeline should not silently mark the document as successfully indexed.
+
+The pipeline raises an error such as:
+
+```text
+No text could be extracted from the document.
+```
+
+The worker then marks the ingestion job as failed.
+
+---
+
+# 36. Development Guidelines
+
+When adding or changing RAG functionality:
+
+### Keep components focused
+
+For example:
+
+```text
+Embedder → embeddings
+ChromaVectorStore → vector operations
+DocumentChunker → chunking
+```
+
+Do not mix unrelated responsibilities.
+
+### Prefer simple composition
+
+Use direct objects instead of introducing factories or containers without a real need.
+
+### Keep ingestion and question answering separate
+
+Ingestion:
+
+```text
+Document → Chunks → Embeddings → Chroma
+```
+
+Question answering:
+
+```text
+Question → Embedding → Chroma → LLM
+```
+
+### Do not put worker logic into FastAPI
+
+The worker must remain a separate process.
+
+### Do not put ingestion logic into `RAGService`
+
+`RAGService` is for retrieval and generation.
+
+---
+
+# 37. Adding a New Document Type
+
+To support a new document type:
+
+1. Create a loader under:
+
+```text
+app/rag/loaders/
+```
+
+2. Implement the loader interface from:
+
+```text
+base.py
+```
+
+3. Add source-type detection if required.
+
+4. Register the loader in:
+
+```text
+registry.py
+```
+
+5. The ingestion pipeline will automatically use the loader through the registry.
+
+The chunking, embedding, and vector indexing logic does not need to be duplicated for every file type.
+
+---
+
+# 38. Adding a New Embedding Model
+
+The embedding implementation is isolated in:
+
+```text
+app/rag/embedder.py
+```
+
+Changing the embedding model should primarily affect the `Embedder` configuration/implementation.
+
+Be aware that changing embedding dimensions or model behavior generally requires rebuilding the vector collection/index.
+
+---
+
+# 39. Changing Vector Storage
+
+Vector operations are isolated in:
+
+```text
+app/rag/chroma.py
+```
+
+The ingestion pipeline and RAG service interact with the vector store through its existing methods.
+
+A future vector database change should therefore be localized rather than spread throughout the application.
+
+---
+
+# 40. Changing the LLM Provider
+
+LLM communication is isolated in:
+
+```text
+app/rag/azure_openai.py
+```
+
+The rest of the RAG flow should not need to know Azure-specific implementation details.
+
+The important operations are:
+
+```python
+generate()
+stream()
+```
+
+---
+
+# 41. Performance Considerations
+
+Document ingestion can be expensive because it involves:
+
+```text
+File parsing
+Chunking
+Embedding
+Vector indexing
+```
+
+This is why ingestion runs in a separate worker process.
+
+The pipeline processes chunks in batches rather than embedding and indexing every chunk individually.
+
+The current batch size is configurable.
+
+---
+
+# 42. Chroma Networking
+
+The application connects to Chroma through:
+
+```text
+HTTP
+```
+
+The Chroma host and port come from application configuration.
+
+The API and worker must be able to reach the Chroma server when they perform vector operations.
+
+Typical local configuration:
+
+```text
+Chroma:
+localhost:8000
+```
+
+If the application runs inside Docker, the hostname may instead be the Chroma service name.
+
+---
+
+# 43. Database Networking
+
+The worker also requires access to the application's PostgreSQL database because ingestion jobs are stored there.
+
+The API and worker therefore need compatible database configuration.
+
+The worker cannot process jobs if it cannot connect to PostgreSQL.
+
+---
+
+# 44. Troubleshooting
+
+## Upload succeeds but ingestion never starts
+
+Check that the worker is running:
+
+```bash
+python worker.py
+```
+
+Then check the ingestion job status.
+
+A newly uploaded document should create:
+
+```text
+QUEUED
+```
+
+---
+
+## Job remains QUEUED
+
+Likely causes:
+
+* Worker is not running.
+* Worker cannot connect to PostgreSQL.
+* Worker is using incorrect database configuration.
+
+---
+
+## Job remains PROCESSING
+
+Check the worker logs.
+
+If the worker crashed or stopped unexpectedly, stale-job recovery should eventually move the job back to:
+
+```text
+QUEUED
+```
+
+---
+
+## Vector search returns no results
+
+Check:
+
+1. The document ingestion job completed.
+2. Chroma is reachable.
+3. The correct collection is being used.
+4. The query uses the correct `user_id`.
+5. The document metadata contains the expected `document_id`.
+6. The embedding model is consistent between ingestion and retrieval.
+
+---
+
+## Answers are not streaming
+
+Verify that:
+
+```text
+AzureOpenAI.stream()
+```
+
+uses:
+
+```python
+AzureChatOpenAI.astream()
+```
+
+and that the message endpoint returns:
+
+```text
+text/event-stream
+```
+
+The backend should not call the non-streaming `generate()` method for streaming requests.
+
+---
+
+# 45. Important Design Rules
+
+These rules summarize the intended architecture.
+
+### Rule 1
+
+**API and worker are separate processes.**
+
+### Rule 2
+
+**The API creates ingestion jobs; it does not process the document.**
+
+### Rule 3
+
+**The worker owns job polling and job state transitions.**
+
+### Rule 4
+
+**`IngestionPipeline` owns the actual ingestion process and its technical ingestion components.**
+
+### Rule 5
+
+**There is no separate `IngestionService`.**
+
+### Rule 6
+
+**`RAGService` is responsible for question answering, not document ingestion.**
+
+### Rule 7
+
+**Azure OpenAI streaming must remain true streaming using `astream()`.**
+
+### Rule 8
+
+**Chroma is the vector store for both ingestion and retrieval.**
+
+### Rule 9
+
+**User filtering must be applied during retrieval.**
+
+### Rule 10
+
+**Avoid unnecessary abstraction layers.**
+
+---
+
+# 46. Final Architecture
+
+The final architecture can be summarized as two simple pipelines.
+
+## Ingestion
+
+```text
+                 API
+                  |
+                  v
+           DocumentService
+                  |
+                  v
+          IngestionJob QUEUED
+                  |
+                  v
+            IngestionWorker
+                  |
+                  v
+          IngestionPipeline
+                  |
+        ┌─────────┼─────────┐
+        v         v         v
+      Loader   Chunker   Embedder
+                           |
+                           v
+                         Chroma
+```
+
+## Question Answering
+
+```text
+                  API
+                   |
+                   v
+             MessageService
+                   |
+                   v
+               RAGService
+                   |
+          ┌────────┼────────┐
+          v        v        v
+       Embedder  Chroma  AzureOpenAI
+                           |
+                           v
+                         SSE
+                           |
+                           v
+                         Client
+```
+
+This separation keeps the system easy to understand:
+
+```text
+IngestionPipeline
+    = put documents into the knowledge base
+
+RAGService
+    = retrieve knowledge and answer questions
+
+IngestionWorker
+    = run ingestion jobs
+
+DocumentService
+    = manage documents and create ingestion jobs
+
+MessageService
+    = manage conversations/messages and stream answers
+```
+
+That is the intended RAG architecture for this project.

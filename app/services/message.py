@@ -1,6 +1,6 @@
 import json
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,11 +21,11 @@ class MessageService:
         self,
         message_repo: MessageRepository,
         conversation_repo: ConversationRepository,
-        rag_service: RAGService,
+        rag_service_provider: Callable[[], RAGService],
     ):
         self.message_repo = message_repo
         self.conversation_repo = conversation_repo
-        self.rag_service = rag_service
+        self._rag_service_provider = rag_service_provider
 
     async def create_message(
         self,
@@ -86,7 +86,7 @@ class MessageService:
                 message_data=MessageCreate(content=question),
             )
 
-            answer_stream = await self.rag_service.stream_answer(
+            answer_stream = await self._rag_service_provider().stream_answer(
                 question,
                 user_id=str(current_user.id),
             )

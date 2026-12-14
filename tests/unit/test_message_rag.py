@@ -1,7 +1,7 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from app.models.user import User
@@ -14,10 +14,11 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
         self.message_repository = AsyncMock()
         self.conversation_repository = AsyncMock()
         self.rag_service = AsyncMock()
+        self.rag_service_provider = Mock(return_value=self.rag_service)
         self.service = MessageService(
             message_repo=self.message_repository,
             conversation_repo=self.conversation_repository,
-            rag_service=self.rag_service,
+            rag_service_provider=self.rag_service_provider,
         )
         self.conversation_id = uuid4()
         self.user = User(
@@ -56,6 +57,7 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
             "What is in the document?",
             user_id=str(self.user.id),
         )
+        self.rag_service_provider.assert_called_once_with()
         self.message_repository.create_message.assert_awaited_once()
         self.message_repository.create_assistant_message.assert_awaited_once_with(
             db=self.db,
@@ -94,8 +96,23 @@ class MessageRAGTests(unittest.IsolatedAsyncioTestCase):
         ]
 
         self.rag_service.stream_answer.assert_not_awaited()
+        self.rag_service_provider.assert_not_called()
         self.message_repository.create_message.assert_not_awaited()
         self.assertIn('"type": "error"', events[-1])
+
+    async def test_create_message_does_not_create_rag_service(self) -> None:
+        message = object()
+        self.message_repository.create_message.return_value = message
+
+        result = await self.service.create_message(
+            db=self.db,
+            current_user=self.user,
+            conversation_id=self.conversation_id,
+            message_data=MessageCreate(content="Hello"),
+        )
+
+        self.assertIs(result, message)
+        self.rag_service_provider.assert_not_called()
 
 
 if __name__ == "__main__":

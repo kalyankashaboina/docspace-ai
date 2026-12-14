@@ -23,6 +23,11 @@ if TYPE_CHECKING:
     from app.models.document import Document
 
 
+class IngestionJobType(str, Enum):
+    INGEST = "ingest"
+    DELETE = "delete"
+
+
 class IngestionJobStatus(str, Enum):
     QUEUED = "queued"
     PROCESSING = "processing"
@@ -77,6 +82,23 @@ class IngestionJob(Base):
             ondelete="CASCADE",
         ),
         nullable=False,
+        index=True,
+    )
+
+    document_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+    )
+
+    # =========================================================
+    # JOB TYPE
+    # =========================================================
+
+    job_type: Mapped[IngestionJobType] = mapped_column(
+        String(32),
+        nullable=False,
+        default=IngestionJobType.INGEST,
+        server_default=IngestionJobType.INGEST.value,
         index=True,
     )
 
@@ -183,8 +205,4 @@ class IngestionJob(Base):
     document: Mapped["Document"] = relationship(
         "Document",
         back_populates="ingestion_jobs",
-    )
-    document_version: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
     )
