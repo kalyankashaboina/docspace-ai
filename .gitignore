@@ -46,8 +46,10 @@ chroma_data/
 postgres_data/
 
 # Editors and operating systems
-.vscode/
+.vscode/*
 .idea/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+!.vscode/launch.json
