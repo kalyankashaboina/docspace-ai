@@ -1,3 +1,4 @@
+
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -7,6 +8,16 @@ from app.rag.loaders.base import BaseLoader
 
 
 class ImageLoader(BaseLoader):
+    SUPPORTED_EXTENSIONS = {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".bmp",
+        ".tif",
+        ".tiff",
+        ".webp",
+    }
+
     def load(
         self,
         source: str | Path,
@@ -18,6 +29,9 @@ class ImageLoader(BaseLoader):
         raise NotImplementedError(
             f"Image OCR is not implemented yet: {path}",
         )
+
+        result: list[Document] = []
+        return result
 
     def lazy_load(
         self,
@@ -31,7 +45,8 @@ class ImageLoader(BaseLoader):
             f"Image OCR is not implemented yet: {path}",
         )
 
-        yield
+        result = iter(())
+        yield from result
 
     @staticmethod
     def _validate_source(
@@ -47,6 +62,11 @@ class ImageLoader(BaseLoader):
         if not path.is_file():
             raise ValueError(
                 f"Image source is not a file: {path}",
+            )
+
+        if path.suffix.lower() not in ImageLoader.SUPPORTED_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported image format: {path.suffix}",
             )
 
         result = path

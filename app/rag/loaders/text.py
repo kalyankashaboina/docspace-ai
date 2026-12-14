@@ -1,3 +1,4 @@
+
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -25,7 +26,6 @@ class TextFileLoader(BaseLoader):
         )
 
         documents = loader.load()
-
         source_metadata = metadata or {}
 
         for document in documents:

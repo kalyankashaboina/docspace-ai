@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -25,7 +26,6 @@ if TYPE_CHECKING:
 
 class IngestionJobType(str, Enum):
     INGEST = "ingest"
-    DELETE = "delete"
 
 
 class IngestionJobStatus(str, Enum):
@@ -33,6 +33,7 @@ class IngestionJobStatus(str, Enum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
+    SKIPPED = "skipped"
 
 
 class IngestionStage(str, Enum):
@@ -69,39 +70,40 @@ class IngestionJob(Base):
 
     document_id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
-        ForeignKey(
-            "documents.id",
-            ondelete="CASCADE",
-        ),
+        ForeignKey("documents.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
 
+    # Document version this job is processing.
     document_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
     )
 
-    job_type: Mapped[IngestionJobType] = mapped_column(
+    job_type: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
-        default=IngestionJobType.INGEST,
+        default=IngestionJobType.INGEST.value,
         server_default=IngestionJobType.INGEST.value,
     )
 
-    status: Mapped[IngestionJobStatus] = mapped_column(
+    status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
-        default=IngestionJobStatus.QUEUED,
+        default=IngestionJobStatus.QUEUED.value,
         server_default=IngestionJobStatus.QUEUED.value,
+        index=True,
     )
 
-    stage: Mapped[IngestionStage] = mapped_column(
+    stage: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
-        default=IngestionStage.QUEUED,
+        default=IngestionStage.QUEUED.value,
         server_default=IngestionStage.QUEUED.value,
     )
 
+    # Chunk progress.
     processed_chunks: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -110,6 +112,20 @@ class IngestionJob(Base):
     )
 
     indexed_chunks: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
+    # Page progress, especially useful for large PDFs.
+    total_pages: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        default=None,
+    )
+
+    processed_pages: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=0,
@@ -140,18 +156,18 @@ class IngestionJob(Base):
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
         nullable=False,
+        server_default=func.now(),
     )
 
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
+        nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
-        nullable=False,
     )
 
-    document: Mapped["Document"] = relationship(
+    document: Mapped[Document] = relationship(
         "Document",
         back_populates="ingestion_jobs",
     )

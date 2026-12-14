@@ -1,8 +1,10 @@
+
 from collections.abc import Iterator
 from pathlib import Path
 
 from docx import Document as DocxDocument
-from langchain_community.document_loaders import Docx2txtLoader
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 from langchain_core.documents import Document
 
 from app.rag.loaders.base import BaseLoader
@@ -15,26 +17,12 @@ class DOCXLoader(BaseLoader):
         *,
         metadata: dict[str, object] | None = None,
     ) -> list[Document]:
-        path = self._validate_source(source)
-
-        loader = Docx2txtLoader(
-            str(path),
+        documents = list(
+            self.lazy_load(
+                source,
+                metadata=metadata,
+            ),
         )
-
-        documents = loader.load()
-
-        source_metadata = metadata or {}
-
-        for document in documents:
-            document.metadata = {
-                **document.metadata,
-                **source_metadata,
-                "source_type": "docx",
-                "file_name": source_metadata.get(
-                    "file_name",
-                    path.name,
-                ),
-            }
 
         result = documents
 
@@ -49,35 +37,72 @@ class DOCXLoader(BaseLoader):
         path = self._validate_source(source)
 
         source_metadata = metadata or {}
+        docx_document = DocxDocument(str(path))
 
-        document = DocxDocument(
-            str(path),
-        )
+        paragraph_index = 0
+        table_index = 0
 
-        for paragraph_index, paragraph in enumerate(
-            document.paragraphs,
-        ):
-            content = paragraph.text.strip()
+        for block in docx_document.iter_inner_content():
+            if isinstance(block, Paragraph):
+                content = block.text.strip()
 
-            if not content:
-                continue
+                current_paragraph_index = paragraph_index
+                paragraph_index += 1
 
-            document_metadata = {
-                **source_metadata,
-                "source_type": "docx",
-                "file_name": source_metadata.get(
-                    "file_name",
-                    path.name,
-                ),
-                "paragraph_index": paragraph_index,
-            }
+                if not content:
+                    continue
 
-            result = Document(
-                page_content=content,
-                metadata=document_metadata,
-            )
+                document_metadata = {
+                    **source_metadata,
+                    "source_type": "docx",
+                    "file_name": source_metadata.get(
+                        "file_name",
+                        path.name,
+                    ),
+                    "content_type": "paragraph",
+                    "paragraph_index": current_paragraph_index,
+                }
 
-            yield result
+                result = Document(
+                    page_content=content,
+                    metadata=document_metadata,
+                )
+
+                yield result
+
+            elif isinstance(block, Table):
+                current_table_index = table_index
+                table_index += 1
+
+                for row_index, row in enumerate(block.rows):
+                    values = [
+                        cell.text.strip()
+                        for cell in row.cells
+                    ]
+
+                    if not any(values):
+                        continue
+
+                    content = " | ".join(values)
+
+                    document_metadata = {
+                        **source_metadata,
+                        "source_type": "docx",
+                        "file_name": source_metadata.get(
+                            "file_name",
+                            path.name,
+                        ),
+                        "content_type": "table_row",
+                        "table_index": current_table_index,
+                        "row_index": row_index,
+                    }
+
+                    result = Document(
+                        page_content=content,
+                        metadata=document_metadata,
+                    )
+
+                    yield result
 
     @staticmethod
     def _validate_source(

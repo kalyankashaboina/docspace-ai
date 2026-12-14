@@ -1,3 +1,4 @@
+
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -44,16 +45,15 @@ class XLSXLoader(BaseLoader):
         try:
             for worksheet in workbook.worksheets:
                 for row_number, row in enumerate(
-                    worksheet.iter_rows(
-                        values_only=True,
-                    ),
+                    worksheet.iter_rows(values_only=True),
                     start=1,
                 ):
-                    values = [self._normalize_cell_value(value) for value in row]
+                    values = [
+                        self._normalize_cell_value(value)
+                        for value in row
+                    ]
 
-                    values = [value for value in values if value != ""]
-
-                    if not values:
+                    if not any(values):
                         continue
 
                     content = " | ".join(values)

@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -6,14 +7,12 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    BigInteger,
     DateTime,
+    Enum as SQLAlchemyEnum,
     ForeignKey,
-    Index,
-    LargeBinary,
+    Integer,
     String,
     Text,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
@@ -23,7 +22,6 @@ from app.config.database import Base
 
 if TYPE_CHECKING:
     from app.models.ingestion_job import IngestionJob
-    from app.models.user import User
 
 
 class DocumentSourceType(str, Enum):
@@ -40,46 +38,18 @@ class DocumentStatus(str, Enum):
 class Document(Base):
     __tablename__ = "documents"
 
-    __table_args__ = (
-        UniqueConstraint(
-            "user_id",
-            "content_hash",
-            name="uq_documents_user_content_hash",
-        ),
-        Index(
-            "ix_documents_user_status",
-            "user_id",
-            "status",
-        ),
-    )
-
-    # =========================================================
-    # ID
-    # =========================================================
-
     id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
     )
 
-    # =========================================================
-    # OWNER
-    # =========================================================
-
     user_id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
-        ForeignKey(
-            "users.id",
-            ondelete="CASCADE",
-        ),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-
-    # =========================================================
-    # DOCUMENT INFORMATION
-    # =========================================================
 
     name: Mapped[str] = mapped_column(
         String(255),
@@ -87,34 +57,31 @@ class Document(Base):
     )
 
     source_type: Mapped[DocumentSourceType] = mapped_column(
-        String(20),
+        SQLAlchemyEnum(
+            DocumentSourceType,
+            name="document_source_type",
+            values_callable=lambda enum: [item.value for item in enum],
+        ),
         nullable=False,
         default=DocumentSourceType.FILE,
-        server_default=DocumentSourceType.FILE.value,
-        index=True,
     )
 
     status: Mapped[DocumentStatus] = mapped_column(
-        String(20),
+        SQLAlchemyEnum(
+            DocumentStatus,
+            name="document_status",
+            values_callable=lambda enum: [item.value for item in enum],
+        ),
         nullable=False,
         default=DocumentStatus.ACTIVE,
-        server_default=DocumentStatus.ACTIVE.value,
-        index=True,
     )
-
-    # =========================================================
-    # VERSION
-    # =========================================================
 
     version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
         default=1,
         server_default="1",
-        nullable=False,
     )
-
-    # =========================================================
-    # FILE INFORMATION
-    # =========================================================
 
     original_filename: Mapped[str | None] = mapped_column(
         String(255),
@@ -122,30 +89,20 @@ class Document(Base):
     )
 
     mime_type: Mapped[str | None] = mapped_column(
-        String(100),
+        String(255),
         nullable=True,
     )
 
     file_size: Mapped[int | None] = mapped_column(
-        BigInteger,
+        Integer,
         nullable=True,
     )
 
+    # Relative path or storage key, not the actual file bytes.
     storage_path: Mapped[str | None] = mapped_column(
         String(1024),
         nullable=True,
     )
-
-    # Deferred legacy data is cleared when the worker migrates old uploads to disk.
-    file_data: Mapped[bytes | None] = mapped_column(
-        LargeBinary,
-        nullable=True,
-        deferred=True,
-    )
-
-    # =========================================================
-    # DUPLICATE DETECTION
-    # =========================================================
 
     content_hash: Mapped[str | None] = mapped_column(
         String(64),
@@ -153,16 +110,9 @@ class Document(Base):
         index=True,
     )
 
-    # =========================================================
-    # FUTURE SOURCE TYPES
-    # =========================================================
-    #
-    # Keep these nullable for future URL/TEXT documents.
-    # They are NOT used by the current file-upload flow.
-    #
-
+    # Reserved for future URL-based and text-based documents.
     source_url: Mapped[str | None] = mapped_column(
-        String(2000),
+        Text,
         nullable=True,
     )
 
@@ -171,34 +121,28 @@ class Document(Base):
         nullable=True,
     )
 
-    # =========================================================
-    # AUDIT
-    # =========================================================
-
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        server_default=func.now(),
         nullable=False,
+        server_default=func.now(),
     )
 
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
+        nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
-        nullable=False,
     )
 
-    # =========================================================
-    # RELATIONSHIP
-    # =========================================================
-
-    user: Mapped["User"] = relationship(
+    # Keep your existing user relationship if your User model supports it.
+    user = relationship(
         "User",
         back_populates="documents",
     )
 
-    ingestion_jobs: Mapped[list["IngestionJob"]] = relationship(
+    ingestion_jobs: Mapped[list[IngestionJob]] = relationship(
         "IngestionJob",
         back_populates="document",
         cascade="all, delete-orphan",
+        passive_deletes=True,
     )

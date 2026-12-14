@@ -1,5 +1,6 @@
 
 import hashlib
+import logging
 from uuid import UUID
 
 from fastapi import UploadFile
@@ -23,16 +24,21 @@ from app.storage.document_files import (
     store_document_file,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class DocumentService:
     def __init__(
         self,
         document_repo: DocumentRepository,
         ingestion_job_repo: IngestionJobRepository,
+        vector_store,
     ):
         self.document_repo = document_repo
         self.ingestion_job_repo = ingestion_job_repo
+        self.vector_store = vector_store
 
+    # Create a document, store its file, and queue background ingestion.
     async def create_document(
         self,
         db: AsyncSession,
@@ -97,6 +103,7 @@ class DocumentService:
 
             raise
 
+    # Update the document's name without re-ingesting its contents.
     async def update_document(
         self,
         db: AsyncSession,
@@ -125,6 +132,7 @@ class DocumentService:
         await db.refresh(document)
         return document
 
+    # Replace the file with a new version and queue background ingestion.
     async def update_document_file(
         self,
         db: AsyncSession,
@@ -191,6 +199,7 @@ class DocumentService:
             delete_document_file(new_storage_path)
             raise
 
+    # Archive a document without permanently deleting its database record or file.
     async def archive_document(
         self,
         db: AsyncSession,
@@ -204,19 +213,21 @@ class DocumentService:
             document_id=document_id,
         )
 
-        await self.document_repo.archive(db=db, document=document)
+        try:
+            await self.document_repo.archive(
+                db=db,
+                document=document,
+            )
 
-        await self.ingestion_job_repo.create(
-            db=db,
-            document_id=document.id,
-            document_version=document.version,
-            job_type=IngestionJobType.DELETE,
-        )
+            await db.commit()
+            await db.refresh(document)
+            return document
 
-        await db.commit()
-        await db.refresh(document)
-        return document
+        except Exception:
+            await db.rollback()
+            raise
 
+    # Permanently delete the document's vectors, database record, and stored file.
     async def delete_document(
         self,
         db: AsyncSession,
@@ -233,16 +244,43 @@ class DocumentService:
         if document is None:
             raise DocumentNotFound()
 
-        await self.ingestion_job_repo.create(
-            db=db,
-            document_id=document.id,
-            document_version=document.version,
-            job_type=IngestionJobType.DELETE,
-        )
+        storage_path = document.storage_path
 
-        await db.commit()
+        # Delete vectors first. If this fails, PostgreSQL remains unchanged.
+        await self.vector_store.delete_document(str(document.id))
+
+        try:
+            # Delete the PostgreSQL record and commit the transaction.
+            await self.document_repo.delete(
+                db=db,
+                document=document,
+            )
+            await db.commit()
+
+        except Exception:
+            await db.rollback()
+
+            # A DB rollback cannot restore vectors already deleted from ChromaDB.
+            logger.exception(
+                "Database deletion failed after vector deletion for document %s",
+                document_id,
+            )
+            raise
+
+        # Remove the file only after PostgreSQL successfully commits.
+        try:
+            if storage_path:
+                delete_document_file(storage_path)
+        except Exception:
+            logger.exception(
+                "File cleanup failed for document %s at %s",
+                document_id,
+                storage_path,
+            )
+
         return True
 
+    # Retrieve one document belonging to the current user.
     async def get_document(
         self,
         db: AsyncSession,
@@ -261,6 +299,7 @@ class DocumentService:
 
         return document
 
+    # Retrieve all documents belonging to the current user.
     async def get_documents(
         self,
         db: AsyncSession,
@@ -272,6 +311,7 @@ class DocumentService:
             user_id=current_user.id,
         )
 
+    # Retrieve a document only if it exists and is not archived.
     async def get_active_document(
         self,
         db: AsyncSession,
@@ -293,6 +333,7 @@ class DocumentService:
 
         return document
 
+    # Validate an uploaded file and determine its supported source type.
     async def validate_uploaded_file(
         self,
         file: UploadFile,
@@ -319,6 +360,7 @@ class DocumentService:
 
         return file_data, filename, mime_type
 
+    # Check whether the same file content already exists for this user.
     async def check_duplicate(
         self,
         db: AsyncSession,
@@ -328,10 +370,12 @@ class DocumentService:
         exclude_document_id: UUID | None = None,
     ) -> None:
         if exclude_document_id is None:
-            existing_document = await self.document_repo.get_by_content_hash(
-                db=db,
-                user_id=user_id,
-                content_hash=content_hash,
+            existing_document = (
+                await self.document_repo.get_by_content_hash(
+                    db=db,
+                    user_id=user_id,
+                    content_hash=content_hash,
+                )
             )
         else:
             existing_document = (
@@ -346,6 +390,7 @@ class DocumentService:
         if existing_document is not None:
             raise DocumentDuplicate()
 
+    # Calculate a SHA-256 hash to detect duplicate file contents.
     @staticmethod
     def calculate_content_hash(file_data: bytes) -> str:
         return hashlib.sha256(file_data).hexdigest()

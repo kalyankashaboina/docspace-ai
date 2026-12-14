@@ -1,4 +1,6 @@
+
 from collections.abc import Iterator
+from urllib.parse import urlsplit
 
 from langchain_community.document_loaders import WebBaseLoader
 from langchain_core.documents import Document
@@ -13,20 +15,20 @@ class URLLoader(BaseLoader):
         *,
         metadata: dict[str, object] | None = None,
     ) -> list[Document]:
-        self._validate_source(source)
+        normalized_source = self._validate_source(source)
 
         loader = WebBaseLoader(
-            web_paths=(source,),
+            web_paths=(normalized_source,),
         )
 
         documents = loader.load()
-
         source_metadata = metadata or {}
 
         for document in documents:
             self._add_document_metadata(
                 document,
                 source_metadata,
+                normalized_source,
             )
 
         result = documents
@@ -39,10 +41,10 @@ class URLLoader(BaseLoader):
         *,
         metadata: dict[str, object] | None = None,
     ) -> Iterator[Document]:
-        self._validate_source(source)
+        normalized_source = self._validate_source(source)
 
         loader = WebBaseLoader(
-            web_paths=(source,),
+            web_paths=(normalized_source,),
         )
 
         source_metadata = metadata or {}
@@ -51,6 +53,7 @@ class URLLoader(BaseLoader):
             self._add_document_metadata(
                 document,
                 source_metadata,
+                normalized_source,
             )
 
             result = document
@@ -58,22 +61,25 @@ class URLLoader(BaseLoader):
             yield result
 
     @staticmethod
-    def _validate_source(
-        source: str,
-    ) -> None:
-        normalized_source = source.strip().lower()
+    def _validate_source(source: str) -> str:
+        normalized_source = source.strip()
+        parsed_url = urlsplit(normalized_source)
 
-        if not normalized_source.startswith(
-            ("http://", "https://"),
+        if (
+            parsed_url.scheme not in ("http", "https")
+            or not parsed_url.hostname
         ):
             raise ValueError(
                 f"Invalid URL: {source}",
             )
 
+        return normalized_source
+
     @staticmethod
     def _add_document_metadata(
         document: Document,
         metadata: dict[str, object],
+        normalized_source: str,
     ) -> None:
         existing_metadata = document.metadata.copy()
 
@@ -83,10 +89,10 @@ class URLLoader(BaseLoader):
             "source_type": "url",
         }
 
-        if "url" not in merged_metadata:
-            source = existing_metadata.get("source")
-
-            if source:
-                merged_metadata["url"] = source
+        if not merged_metadata.get("url"):
+            merged_metadata["url"] = (
+                existing_metadata.get("source")
+                or normalized_source
+            )
 
         document.metadata = merged_metadata

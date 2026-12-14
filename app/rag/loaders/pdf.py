@@ -1,3 +1,4 @@
+
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,10 +17,7 @@ class PDFLoader(BaseLoader):
     ) -> list[Document]:
         path = self._validate_source(source)
 
-        loader = PyMuPDFLoader(
-            str(path),
-        )
-
+        loader = PyMuPDFLoader(str(path))
         documents = loader.load()
 
         source_metadata = metadata or {}
@@ -42,10 +40,7 @@ class PDFLoader(BaseLoader):
     ) -> Iterator[Document]:
         path = self._validate_source(source)
 
-        loader = PyMuPDFLoader(
-            str(path),
-        )
-
+        loader = PyMuPDFLoader(str(path))
         source_metadata = metadata or {}
 
         for document in loader.lazy_load():
@@ -105,7 +100,11 @@ class PDFLoader(BaseLoader):
 
         page_number = existing_metadata.get("page")
 
-        if isinstance(page_number, int) and "page_number" not in merged_metadata:
+        if (
+            isinstance(page_number, int)
+            and not isinstance(page_number, bool)
+            and "page_number" not in merged_metadata
+        ):
             merged_metadata["page_number"] = page_number + 1
 
         document.metadata = merged_metadata
