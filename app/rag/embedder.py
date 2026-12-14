@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from functools import lru_cache
+from app.config.settings import settings
 
 from sentence_transformers import SentenceTransformer
 
@@ -67,3 +69,8 @@ class Embedder:
         result = embedding.tolist()
 
         return result
+
+
+@lru_cache(maxsize=1)
+def get_embedder() -> Embedder:
+    return Embedder(model_name=settings.embedding_model)

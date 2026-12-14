@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+from functools import lru_cache
 from typing import Any
+from app.config.settings import settings
 
-import chromadb
-import numpy as np
-from chromadb.api.types import Metadata, QueryResult, Where
+from langchain_chroma import Chroma
 
 from app.rag.models.entities import (
     DocumentChunk,
     RetrievedChunk,
 )
-
 
 
 class ChromaVectorStore:
@@ -22,24 +21,18 @@ class ChromaVectorStore:
         port: int,
         collection_name: str,
     ) -> None:
-        client = chromadb.HttpClient(
+        self._store = Chroma(
+            collection_name=collection_name,
             host=host,
             port=port,
         )
 
-        collection = client.get_or_create_collection(
-            name=collection_name,
-        )
-
-        self._client = client
-        self._collection = collection
-
-    async def upsert_chunks(
+    async def save_chunks(
         self,
         chunks: list[DocumentChunk],
         embeddings: list[list[float]],
     ) -> None:
-        self._validate_upsert_input(
+        self._validate_save_input(
             chunks=chunks,
             embeddings=embeddings,
         )
@@ -49,28 +42,23 @@ class ChromaVectorStore:
 
         ids: list[str] = []
         documents: list[str] = []
-        metadatas: list[Metadata] = []
+        metadatas: list[dict[str, Any]] = []
 
         for chunk in chunks:
             ids.append(chunk.id)
             documents.append(chunk.content)
 
-            metadata = self._prepare_metadata(
-                chunk.metadata,
+            metadatas.append(
+                self._prepare_metadata(
+                    chunk.metadata,
+                ),
             )
 
-            metadatas.append(metadata)
-
-        chroma_embeddings = np.asarray(
-            embeddings,
-            dtype=np.float32,
-        )
-
         await asyncio.to_thread(
-            self._collection.upsert,
+            self._store._collection.upsert,
             ids=ids,
             documents=documents,
-            embeddings=chroma_embeddings,
+            embeddings=embeddings,
             metadatas=metadatas,
         )
 
@@ -82,42 +70,31 @@ class ChromaVectorStore:
         filters: dict[str, object] | None = None,
     ) -> list[RetrievedChunk]:
         if not query_embedding:
-            result: list[RetrievedChunk] = []
-
-            return result
+            return []
 
         if top_k <= 0:
             raise ValueError(
                 "top_k must be greater than zero.",
             )
 
-        chroma_query_embedding = np.asarray(
-            [query_embedding],
-            dtype=np.float32,
-        )
-
-        query_kwargs: dict[str, Any] = {
-            "query_embeddings": chroma_query_embedding,
+        search_kwargs: dict[str, Any] = {
+            "query_embeddings": [query_embedding],
             "n_results": top_k,
         }
 
         if filters:
-            where_filter = self._build_where_filter(
+            search_kwargs["where"] = self._build_where_filter(
                 filters,
             )
 
-            query_kwargs["where"] = where_filter
-
         response = await asyncio.to_thread(
-            self._collection.query,
-            **query_kwargs,
+            self._store._collection.query,
+            **search_kwargs,
         )
 
-        result = self._convert_query_response(
+        return self._convert_query_response(
             response,
         )
-
-        return result
 
     async def delete_document(
         self,
@@ -128,13 +105,11 @@ class ChromaVectorStore:
                 "document_id is required.",
             )
 
-        where_filter: Where = {
-            "document_id": document_id,
-        }
-
         await asyncio.to_thread(
-            self._collection.delete,
-            where=where_filter,
+            self._store._collection.delete,
+            where={
+                "document_id": document_id,
+            },
         )
 
     async def delete_document_version(
@@ -152,20 +127,18 @@ class ChromaVectorStore:
                 "document_version must be greater than zero.",
             )
 
-        where_filter: Where = {
-            "$and": [
-                {
-                    "document_id": document_id,
-                },
-                {
-                    "document_version": document_version,
-                },
-            ],
-        }
-
         await asyncio.to_thread(
-            self._collection.delete,
-            where=where_filter,
+            self._store._collection.delete,
+            where={
+                "$and": [
+                    {
+                        "document_id": document_id,
+                    },
+                    {
+                        "document_version": document_version,
+                    },
+                ],
+            },
         )
 
     async def delete_obsolete_document_versions(
@@ -183,26 +156,24 @@ class ChromaVectorStore:
                 "current_version must be greater than zero.",
             )
 
-        where_filter: Where = {
-            "$and": [
-                {
-                    "document_id": document_id,
-                },
-                {
-                    "document_version": {
-                        "$lt": current_version,
-                    },
-                },
-            ],
-        }
-
         await asyncio.to_thread(
-            self._collection.delete,
-            where=where_filter,
+            self._store._collection.delete,
+            where={
+                "$and": [
+                    {
+                        "document_id": document_id,
+                    },
+                    {
+                        "document_version": {
+                            "$lt": current_version,
+                        },
+                    },
+                ],
+            },
         )
 
     @staticmethod
-    def _validate_upsert_input(
+    def _validate_save_input(
         *,
         chunks: list[DocumentChunk],
         embeddings: list[list[float]],
@@ -232,8 +203,8 @@ class ChromaVectorStore:
     @staticmethod
     def _prepare_metadata(
         metadata: dict[str, Any],
-    ) -> Metadata:
-        result: Metadata = {}
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = {}
 
         for key, value in metadata.items():
             if value is None:
@@ -244,7 +215,6 @@ class ChromaVectorStore:
                 (str, int, float, bool),
             ):
                 result[key] = value
-
                 continue
 
             result[key] = str(value)
@@ -254,13 +224,11 @@ class ChromaVectorStore:
     @staticmethod
     def _build_where_filter(
         filters: dict[str, object],
-    ) -> Where:
+    ) -> dict[str, Any]:
         if not filters:
-            result: Where = {}
+            return {}
 
-            return result
-
-        conditions: list[Where] = []
+        conditions: list[dict[str, Any]] = []
 
         for key, value in filters.items():
             if not isinstance(
@@ -271,26 +239,22 @@ class ChromaVectorStore:
                     f"Unsupported filter value for '{key}'.",
                 )
 
-            condition: Where = {
-                key: value,
-            }
-
-            conditions.append(condition)
+            conditions.append(
+                {
+                    key: value,
+                },
+            )
 
         if len(conditions) == 1:
-            result = conditions[0]
+            return conditions[0]
 
-            return result
-
-        result: Where = {
+        return {
             "$and": conditions,
         }
 
-        return result
-
     @staticmethod
     def _convert_query_response(
-        response: QueryResult,
+        response: dict[str, Any],
     ) -> list[RetrievedChunk]:
         documents = response.get("documents") or [[]]
         metadatas = response.get("metadatas") or [[]]
@@ -338,17 +302,22 @@ class ChromaVectorStore:
                 metadata=metadata,
             )
 
-            retrieved_chunk = RetrievedChunk(
-                chunk=chunk,
-                score=similarity_score,
-                rank=index + 1,
-                retrieval_method="vector",
-            )
-
             results.append(
-                retrieved_chunk,
+                RetrievedChunk(
+                    chunk=chunk,
+                    score=similarity_score,
+                    rank=index + 1,
+                    retrieval_method="vector",
+                ),
             )
 
-        result = results
+        return results
 
-        return result
+
+@lru_cache(maxsize=1)
+def get_vector_store() -> ChromaVectorStore:
+    return ChromaVectorStore(
+        host=settings.chroma_host,
+        port=settings.chroma_port,
+        collection_name=settings.chroma_collection_name,
+    )

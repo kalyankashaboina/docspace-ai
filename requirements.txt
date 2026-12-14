@@ -30,6 +30,7 @@ pre-commit
 langchain
 langchain-community
 langchain-text-splitters
+langchain_chroma
 
 # Document loaders
 pymupdf

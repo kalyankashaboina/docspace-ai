@@ -61,19 +61,11 @@ class IngestionJob(Base):
         ),
     )
 
-    # =========================================================
-    # ID
-    # =========================================================
-
     id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
         primary_key=True,
         default=uuid4,
     )
-
-    # =========================================================
-    # DOCUMENT
-    # =========================================================
 
     document_id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
@@ -82,7 +74,6 @@ class IngestionJob(Base):
             ondelete="CASCADE",
         ),
         nullable=False,
-        index=True,
     )
 
     document_version: Mapped[int] = mapped_column(
@@ -90,28 +81,18 @@ class IngestionJob(Base):
         nullable=False,
     )
 
-    # =========================================================
-    # JOB TYPE
-    # =========================================================
-
     job_type: Mapped[IngestionJobType] = mapped_column(
         String(32),
         nullable=False,
         default=IngestionJobType.INGEST,
         server_default=IngestionJobType.INGEST.value,
-        index=True,
     )
-
-    # =========================================================
-    # JOB STATE
-    # =========================================================
 
     status: Mapped[IngestionJobStatus] = mapped_column(
         String(32),
         nullable=False,
         default=IngestionJobStatus.QUEUED,
         server_default=IngestionJobStatus.QUEUED.value,
-        index=True,
     )
 
     stage: Mapped[IngestionStage] = mapped_column(
@@ -119,22 +100,6 @@ class IngestionJob(Base):
         nullable=False,
         default=IngestionStage.QUEUED,
         server_default=IngestionStage.QUEUED.value,
-    )
-
-    # =========================================================
-    # PROGRESS
-    # =========================================================
-
-    processed_units: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default="0",
-    )
-
-    total_units: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
     )
 
     processed_chunks: Mapped[int] = mapped_column(
@@ -151,10 +116,6 @@ class IngestionJob(Base):
         server_default="0",
     )
 
-    # =========================================================
-    # RETRY
-    # =========================================================
-
     retry_count: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -162,18 +123,10 @@ class IngestionJob(Base):
         server_default="0",
     )
 
-    # =========================================================
-    # ERROR
-    # =========================================================
-
     error_message: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )
-
-    # =========================================================
-    # TIMESTAMPS
-    # =========================================================
 
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
@@ -197,10 +150,6 @@ class IngestionJob(Base):
         onupdate=func.now(),
         nullable=False,
     )
-
-    # =========================================================
-    # RELATIONSHIP
-    # =========================================================
 
     document: Mapped["Document"] = relationship(
         "Document",

@@ -51,6 +51,7 @@ export async function sendMessage(
         return;
     }
 
+    setStreaming(true);
 
     try {
 

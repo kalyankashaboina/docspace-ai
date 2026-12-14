@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
-from app.rag.factory import get_rag_service
 from app.repositories.conversation import ConversationRepository
 from app.repositories.message import MessageRepository
 from app.schemas.message import MessageCreate, MessageResponse
@@ -27,7 +26,6 @@ def get_message_service() -> MessageService:
     return MessageService(
         message_repo=message_repo,
         conversation_repo=conversation_repo,
-        rag_service_provider=get_rag_service,
     )
 
 

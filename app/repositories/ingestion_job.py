@@ -49,9 +49,7 @@ class IngestionJobRepository:
                 "stale_after_seconds must be greater than zero.",
             )
 
-        current_time = datetime.now(
-            timezone.utc,
-        )
+        current_time = datetime.now(timezone.utc)
 
         stale_before = current_time - timedelta(
             seconds=stale_after_seconds,
@@ -66,6 +64,8 @@ class IngestionJobRepository:
             .values(
                 status=IngestionJobStatus.QUEUED,
                 stage=IngestionStage.QUEUED,
+                processed_chunks=0,
+                indexed_chunks=0,
                 started_at=None,
                 completed_at=None,
                 error_message=(
@@ -77,15 +77,11 @@ class IngestionJobRepository:
             .returning(IngestionJob.id)
         )
 
-        result = await db.execute(
-            statement,
-        )
+        result = await db.execute(statement)
 
         recovered_job_ids = result.scalars().all()
 
-        recovered_count = len(
-            recovered_job_ids,
-        )
+        recovered_count = len(recovered_job_ids)
 
         return recovered_count
 
@@ -108,9 +104,7 @@ class IngestionJobRepository:
             .limit(1)
         )
 
-        result = await db.execute(
-            statement,
-        )
+        result = await db.execute(statement)
 
         job = result.scalar_one_or_none()
 
@@ -119,9 +113,7 @@ class IngestionJobRepository:
 
         job.status = IngestionJobStatus.PROCESSING
         job.stage = IngestionStage.QUEUED
-        job.started_at = datetime.now(
-            timezone.utc,
-        )
+        job.started_at = datetime.now(timezone.utc)
         job.completed_at = None
         job.error_message = None
 
@@ -138,18 +130,14 @@ class IngestionJobRepository:
         statement = (
             select(IngestionJob)
             .options(
-                joinedload(
-                    IngestionJob.document,
-                ),
+                joinedload(IngestionJob.document),
             )
             .where(
                 IngestionJob.id == job_id,
             )
         )
 
-        result = await db.execute(
-            statement,
-        )
+        result = await db.execute(statement)
 
         job = result.unique().scalar_one_or_none()
 
@@ -190,9 +178,7 @@ class IngestionJobRepository:
         job.stage = IngestionStage.COMPLETED
         job.processed_chunks = indexed_chunks
         job.indexed_chunks = indexed_chunks
-        job.completed_at = datetime.now(
-            timezone.utc,
-        )
+        job.completed_at = datetime.now(timezone.utc)
         job.error_message = None
 
         await db.flush()
@@ -207,9 +193,7 @@ class IngestionJobRepository:
         job.status = IngestionJobStatus.FAILED
         job.stage = IngestionStage.FAILED
         job.error_message = error_message[:10000]
-        job.completed_at = datetime.now(
-            timezone.utc,
-        )
+        job.completed_at = datetime.now(timezone.utc)
         job.retry_count += 1
 
         await db.flush()

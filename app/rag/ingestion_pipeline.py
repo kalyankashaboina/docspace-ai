@@ -5,23 +5,13 @@ from pathlib import Path
 
 from langchain_core.documents import Document
 
-from app.rag.chunker import DocumentChunker
-from app.rag.factory import get_embedder, get_vector_store
+from app.rag.chunker import chunk_documents
+from app.rag.chroma import get_vector_store
+from app.rag.embedder import get_embedder
 from app.rag.loaders.detector import detect_source_type
 from app.rag.loaders.registry import LoaderRegistry
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
-
-
-StageCallback = Callable[
-    [str],
-    Awaitable[None],
-]
-
-BatchCallback = Callable[
-    [int],
-    Awaitable[None],
-]
 
 
 class IngestionPipeline:
@@ -35,14 +25,9 @@ class IngestionPipeline:
                 "batch_size must be greater than zero.",
             )
 
-        self._loader_registry = LoaderRegistry()
-
-        self._chunker = DocumentChunker()
-
+        self._loader = LoaderRegistry()
         self._embedder = get_embedder()
-
-        self._vector_store = get_vector_store()
-
+        self._store = get_vector_store()
         self._batch_size = batch_size
 
     async def run(
@@ -52,8 +37,14 @@ class IngestionPipeline:
         filename: str | None = None,
         mime_type: str | None = None,
         metadata: dict[str, object] | None = None,
-        on_stage: StageCallback | None = None,
-        on_batch_indexed: BatchCallback | None = None,
+        on_stage: Callable[
+            [str],
+            Awaitable[None],
+        ] | None = None,
+        on_batch_indexed: Callable[
+            [int],
+            Awaitable[None],
+        ] | None = None,
     ) -> int:
         source_type = detect_source_type(
             filename=filename,
@@ -61,7 +52,7 @@ class IngestionPipeline:
             source=str(source),
         )
 
-        loader = self._loader_registry.get(
+        loader = self._loader.get(
             source_type,
         )
 
@@ -76,70 +67,42 @@ class IngestionPipeline:
         if on_stage:
             await on_stage("chunking")
 
-        indexed_count = 0
+        total = 0
 
-        for chunk_batch in self._chunker.iter_batches(
+        for chunks in chunk_documents(
             documents,
             batch_size=self._batch_size,
         ):
-            if on_stage:
-                await on_stage("embedding")
-
-            batch_indexed_count = await self._process_batch(
-                chunk_batch,
-                source_type=source_type,
-                on_stage=on_stage,
+            saved = await self._save_batch(
+                chunks,
+                source_type,
+                on_stage,
             )
 
-            indexed_count += batch_indexed_count
+            total += saved
 
             if on_batch_indexed:
-                await on_batch_indexed(
-                    indexed_count,
-                )
+                await on_batch_indexed(total)
 
         if on_stage:
             await on_stage("completed")
 
-        return indexed_count
+        return total
 
-    async def delete_document(
-        self,
-        document_id: str,
-    ) -> None:
-        await self._vector_store.delete_document(
-            document_id,
-        )
-
-    async def delete_document_version(
-        self,
-        document_id: str,
-        document_version: int,
-    ) -> None:
-        await self._vector_store.delete_document_version(
-            document_id,
-            document_version,
-        )
-
-    async def delete_obsolete_document_versions(
-        self,
-        document_id: str,
-        current_version: int,
-    ) -> None:
-        await self._vector_store.delete_obsolete_document_versions(
-            document_id,
-            current_version,
-        )
-
-    async def _process_batch(
+    async def _save_batch(
         self,
         chunks: list[Document],
-        *,
         source_type: SourceType,
-        on_stage: StageCallback | None = None,
+        on_stage: Callable[
+            [str],
+            Awaitable[None],
+        ] | None = None,
     ) -> int:
         if not chunks:
             return 0
+
+        if on_stage:
+            await on_stage("embedding")
 
         texts = [
             chunk.page_content
@@ -153,21 +116,20 @@ class IngestionPipeline:
         if on_stage:
             await on_stage("indexing")
 
-        chunk_records = self._build_chunk_records(
-            chunks=chunks,
-            source_type=source_type,
+        records = self._make_chunks(
+            chunks,
+            source_type,
         )
 
-        await self._vector_store.upsert_chunks(
-            chunks=chunk_records,
-            embeddings=embeddings,
+        await self._store.save_chunks(
+            records,
+            embeddings,
         )
 
-        return len(chunk_records)
+        return len(records)
 
     @staticmethod
-    def _build_chunk_records(
-        *,
+    def _make_chunks(
         chunks: Iterable[Document],
         source_type: SourceType,
     ) -> list[DocumentChunk]:
@@ -182,54 +144,79 @@ class IngestionPipeline:
                 "document_id",
             )
 
-            document_version = metadata.get(
-                "document_version",
-                1,
+            if document_id is None:
+                raise ValueError(
+                    "document_id is required in chunk metadata.",
+                )
+
+            document_version = int(
+                metadata.get(
+                    "document_version",
+                    1,
+                ),
             )
 
             chunk_index = metadata.get(
                 "chunk_index",
             )
 
-            if document_id is None:
-                raise ValueError(
-                    "document_id is required in chunk metadata.",
-                )
-
             if chunk_index is None:
                 raise ValueError(
                     "chunk_index is required in chunk metadata.",
                 )
 
-            normalized_document_id = str(
-                document_id,
-            )
-
-            normalized_version = int(
-                document_version,
-            )
-
-            normalized_chunk_index = int(
+            chunk_index = int(
                 chunk_index,
             )
 
+            document_id = str(
+                document_id,
+            )
+
             chunk_id = (
-                f"{normalized_document_id}:"
-                f"v{normalized_version}:"
-                f"chunk-{normalized_chunk_index}"
+                f"{document_id}:"
+                f"v{document_version}:"
+                f"chunk-{chunk_index}"
             )
 
             metadata["source_type"] = source_type.value
-            metadata["document_id"] = normalized_document_id
-            metadata["document_version"] = normalized_version
+            metadata["document_id"] = document_id
+            metadata["document_version"] = document_version
 
-            record = DocumentChunk(
-                id=chunk_id,
-                content=chunk.page_content,
-                metadata=metadata,
+            records.append(
+                DocumentChunk(
+                    id=chunk_id,
+                    content=chunk.page_content,
+                    metadata=metadata,
+                ),
             )
-
-            records.append(record)
 
         return records
 
+    async def delete_document(
+        self,
+        document_id: str,
+    ) -> None:
+        await self._store.delete_document(
+            document_id,
+        )
+
+    async def delete_document_version(
+        self,
+        document_id: str,
+        document_version: int,
+    ) -> None:
+        await self._store.delete_document_version(
+            document_id,
+            document_version,
+        )
+
+    async def delete_obsolete_document_versions(
+        self,
+        document_id: str,
+        current_version: int,
+    ) -> None:
+        await self._store.delete_obsolete_document_versions(
+            document_id,
+            current_version,
+        )

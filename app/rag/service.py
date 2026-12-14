@@ -2,24 +2,18 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from app.rag.azure_openai import AzureOpenAI
-from app.rag.chroma import ChromaVectorStore
-from app.rag.embedder import Embedder
+from langchain_core.output_parsers import StrOutputParser
+
+from app.rag.azure_openai import get_llm
 from app.rag.models.entities import RetrievedChunk
 from app.rag.models.results import RAGAnswer, RAGAnswerStream, Source
+from app.rag.prompt import prompt
+from app.rag.retrieval import retrieve
 
 
 class RAGService:
-    def __init__(
-        self,
-        *,
-        embedder: Embedder,
-        vector_store: ChromaVectorStore,
-        llm: AzureOpenAI,
-    ) -> None:
-        self._embedder = embedder
-        self._vector_store = vector_store
-        self._llm = llm
+    def __init__(self) -> None:
+        self._chain = prompt | get_llm() | StrOutputParser()
 
     async def answer(
         self,
@@ -29,34 +23,32 @@ class RAGService:
         document_id: str | None = None,
         top_k: int = 5,
     ) -> RAGAnswer:
-        normalized_question = self._validate_request(
+        question = _validate(
             question=question,
             user_id=user_id,
             top_k=top_k,
         )
 
-        retrieved_chunks = await self._retrieve(
-            question=normalized_question,
+        chunks = await retrieve(
+            question=question,
             user_id=user_id,
             document_id=document_id,
             top_k=top_k,
         )
 
-        prompt = self._build_prompt(
-            question=normalized_question,
-            retrieved_chunks=retrieved_chunks,
+        context = _build_context(chunks)
+
+        response = await self._chain.ainvoke(
+            {
+                "question": question,
+                "context": context,
+            }
         )
 
-        answer = await self._llm.generate(
-            prompt,
-        )
-
-        sources = self._build_sources(
-            retrieved_chunks,
-        )
+        sources = _build_sources(chunks)
 
         result = RAGAnswer(
-            answer=answer,
+            answer=response,
             sources=sources,
             has_context=bool(sources),
         )
@@ -71,187 +63,115 @@ class RAGService:
         document_id: str | None = None,
         top_k: int = 5,
     ) -> RAGAnswerStream:
-        normalized_question = self._validate_request(
+        question = _validate(
             question=question,
             user_id=user_id,
             top_k=top_k,
         )
 
-        retrieved_chunks = await self._retrieve(
-            question=normalized_question,
+        chunks = await retrieve(
+            question=question,
             user_id=user_id,
             document_id=document_id,
             top_k=top_k,
         )
 
-        prompt = self._build_prompt(
-            question=normalized_question,
-            retrieved_chunks=retrieved_chunks,
-        )
+        context = _build_context(chunks)
 
-        sources = self._build_sources(
-            retrieved_chunks,
-        )
-
-        tokens = self._stream_answer(
-            prompt,
-        )
+        sources = _build_sources(chunks)
 
         result = RAGAnswerStream(
-            tokens=tokens,
+            tokens=self._stream(
+                question=question,
+                context=context,
+            ),
             sources=sources,
             has_context=bool(sources),
         )
 
         return result
 
-    async def _retrieve(
+    async def _stream(
         self,
         *,
         question: str,
-        user_id: str,
-        document_id: str | None,
-        top_k: int,
-    ) -> list[RetrievedChunk]:
-        query_embedding = await self._embedder.embed_query(
-            question,
-        )
-
-        filters: dict[str, object] = {
-            "user_id": user_id,
-        }
-
-        if document_id:
-            filters["document_id"] = document_id
-
-        retrieved_chunks = await self._vector_store.search(
-            query_embedding=query_embedding,
-            top_k=top_k,
-            filters=filters,
-        )
-
-        result = retrieved_chunks
-
-        return result
-
-    async def _stream_answer(
-        self,
-        prompt: str,
+        context: str,
     ) -> AsyncIterator[str]:
-        async for token in self._llm.stream(
-            prompt,
+        async for chunk in self._chain.astream(
+            {
+                "question": question,
+                "context": context,
+            }
         ):
-            yield token
+            if chunk:
+                yield chunk
 
-    @staticmethod
-    def _build_prompt(
-        *,
-        question: str,
-        retrieved_chunks: list[RetrievedChunk],
-    ) -> str:
-        if not retrieved_chunks:
-            context = "No relevant context was found."
-        else:
-            context_parts: list[str] = []
 
-            for index, retrieved_chunk in enumerate(
-                retrieved_chunks,
-                start=1,
-            ):
-                chunk = retrieved_chunk.chunk
-
-                source = chunk.metadata.get(
-                    "file_name",
-                    "Unknown source",
-                )
-
-                context_part = (
-                    f"[Source {index}: {source}]\n"
-                    f"{chunk.content}"
-                )
-
-                context_parts.append(
-                    context_part,
-                )
-
-            context = "\n\n".join(
-                context_parts,
-            )
-
-        prompt = f"""
-You are a helpful AI assistant.
-
-Answer the user's question using the provided context.
-
-Rules:
-- Use the context as the primary source of truth.
-- Do not invent information that is not supported by the context.
-- If the context does not contain enough information,
-  clearly say that you do not have enough information.
-- Keep the answer concise and relevant.
-
-Context:
-{context}
-
-Question:
-{question}
-
-Answer:
-""".strip()
-
-        result = prompt
+def _build_context(
+    chunks: list[RetrievedChunk],
+) -> str:
+    if not chunks:
+        result = "No relevant context was found."
 
         return result
 
-    @staticmethod
-    def _build_sources(
-        retrieved_chunks: list[RetrievedChunk],
-    ) -> list[Source]:
-        sources = [
-            Source(
-                document_id=retrieved_chunk.chunk.metadata[
-                    "document_id"
-                ],
-                document_version=retrieved_chunk.chunk.metadata[
-                    "document_version"
-                ],
-                chunk_id=retrieved_chunk.chunk.id,
-                file_name=retrieved_chunk.chunk.metadata[
-                    "file_name"
-                ],
-                score=retrieved_chunk.score,
-            )
-            for retrieved_chunk in retrieved_chunks
-        ]
+    context_parts: list[str] = []
 
-        result = sources
+    for index, retrieved_chunk in enumerate(
+        chunks,
+        start=1,
+    ):
+        chunk = retrieved_chunk.chunk
 
-        return result
+        source = chunk.metadata.get(
+            "file_name",
+            "Unknown source",
+        )
 
-    @staticmethod
-    def _validate_request(
-        *,
-        question: str,
-        user_id: str,
-        top_k: int,
-    ) -> str:
-        normalized_question = question.strip()
+        context_parts.append(
+            f"[Source {index}: {source}]\n"
+            f"{chunk.content}"
+        )
 
-        if not normalized_question:
-            raise ValueError(
-                "question is required.",
-            )
+    context = "\n\n".join(context_parts)
 
-        if not user_id:
-            raise ValueError(
-                "user_id is required.",
-            )
+    return context
 
-        if top_k <= 0:
-            raise ValueError(
-                "top_k must be greater than zero.",
-            )
 
-        result = normalized_question
+def _build_sources(
+    chunks: list[RetrievedChunk],
+) -> list[Source]:
+    sources = [
+        Source(
+            document_id=chunk.chunk.metadata["document_id"],
+            document_version=chunk.chunk.metadata["document_version"],
+            chunk_id=chunk.chunk.id,
+            file_name=chunk.chunk.metadata["file_name"],
+            score=chunk.score,
+        )
+        for chunk in chunks
+    ]
 
-        return result
+    return sources
+
+
+def _validate(
+    *,
+    question: str,
+    user_id: str,
+    top_k: int,
+) -> str:
+    question = question.strip()
+
+    if not question:
+        raise ValueError("question is required.")
+
+    if not user_id:
+        raise ValueError("user_id is required.")
+
+    if top_k <= 0:
+        raise ValueError(
+            "top_k must be greater than zero."
+        )
+
+    return question

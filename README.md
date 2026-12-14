@@ -8,7 +8,7 @@ A full-stack AI chatbot application with:
 * Background document ingestion worker
 * RAG-based question answering
 * Azure OpenAI
-* React frontend
+* Vanilla JavaScript frontend
 * Docker Compose development environment
 * pgAdmin for PostgreSQL administration
 * ChromaDB UI for vector-store inspection
@@ -28,7 +28,7 @@ The application is composed of several independent services.
 ```text
                          ┌──────────────────────┐
                          │      Frontend        │
-                         │      React / UI      │
+                         │   Vanilla JS / UI    │
                          │      Port 3000        │
                          └──────────┬───────────┘
                                     │
@@ -395,6 +395,19 @@ docker compose up --build
 ```
 
 There is no need to manually start the frontend when using Compose.
+
+Chat messages are rendered as Markdown for both the user and assistant. The
+renderer supports paragraphs, headings, bold and italic text (including
+underscore emphasis), strikethrough, links, inline and fenced code, nested
+ordered and unordered lists, task lists, blockquotes, horizontal rules, and
+tables. HTML in message content is displayed
+as text. Markdown links and bare HTTP, HTTPS, and `www.` URLs are clickable;
+links are limited to HTTP, HTTPS, and mailto URLs.
+
+Streamed assistant tokens and saved conversation history use the same renderer,
+so formatting remains consistent while a response arrives and after the chat
+is reopened. The frontend reads UTF-8 Server-Sent Events from the backend and
+updates the assistant message as token events arrive.
 
 ---
 

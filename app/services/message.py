@@ -1,6 +1,6 @@
 import json
 import logging
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,11 +21,10 @@ class MessageService:
         self,
         message_repo: MessageRepository,
         conversation_repo: ConversationRepository,
-        rag_service_provider: Callable[[], RAGService],
     ):
         self.message_repo = message_repo
         self.conversation_repo = conversation_repo
-        self._rag_service_provider = rag_service_provider
+        self._rag_service = RAGService()
 
     async def create_message(
         self,
@@ -43,11 +42,13 @@ class MessageService:
         if conversation is None:
             raise ConversationNotFound()
 
-        return await self.message_repo.create_message(
+        message = await self.message_repo.create_message(
             db=db,
             conversation_id=conversation_id,
             message_data=message_data,
         )
+
+        return message
 
     async def stream_message(
         self,
@@ -65,63 +66,83 @@ class MessageService:
         if conversation is None:
             raise ConversationNotFound()
 
-        yield f"data: {json.dumps({'type': 'start'})}\n\n"
+        start_event = {
+            "type": "start",
+        }
+
+        yield f"data: {json.dumps(start_event)}\n\n"
 
         question = message_data.content.strip()
 
         if not question:
-            event = {
+            error_event = {
                 "type": "error",
                 "error": {
                     "message": "Message content cannot be empty.",
                 },
             }
-            yield f"data: {json.dumps(event)}\n\n"
+
+            yield f"data: {json.dumps(error_event)}\n\n"
             return
 
         try:
-            await self.message_repo.create_message(
-                db=db,
-                conversation_id=conversation_id,
-                message_data=MessageCreate(content=question),
+            user_message_data = MessageCreate(
+                content=question,
             )
 
-            answer_stream = await self._rag_service_provider().stream_answer(
+            user_message = await self.message_repo.create_message(
+                db=db,
+                conversation_id=conversation_id,
+                message_data=user_message_data,
+            )
+
+            answer_stream = await self._rag_service.stream_answer(
                 question,
                 user_id=str(current_user.id),
             )
+
             response_parts: list[str] = []
 
             async for token in answer_stream.tokens:
                 if token:
                     response_parts.append(token)
-                    event = {
+
+                    token_event = {
                         "type": "token",
                         "content": token,
                     }
-                    yield f"data: {json.dumps(event)}\n\n"
+
+                    yield f"data: {json.dumps(token_event)}\n\n"
 
             response_text = "".join(response_parts).strip()
 
             if not response_text:
-                raise ValueError("The RAG service returned an empty answer.")
+                raise ValueError(
+                    "The RAG service returned an empty answer."
+                )
 
-            await self.message_repo.create_assistant_message(
-                db=db,
-                conversation_id=conversation_id,
-                content=response_text,
+            assistant_message = (
+                await self.message_repo.create_assistant_message(
+                    db=db,
+                    conversation_id=conversation_id,
+                    content=response_text,
+                )
             )
 
-            done_event = {
-            "type": "done",
-            "answer": response_text,
-            "sources": [
+            sources = [
                 source.model_dump(mode="json")
                 for source in answer_stream.sources
-            ],
-            "has_context": answer_stream.has_context,
+            ]
+
+            done_event = {
+                "type": "done",
+                "answer": response_text,
+                "sources": sources,
+                "has_context": answer_stream.has_context,
             }
+
             yield f"data: {json.dumps(done_event)}\n\n"
+
         except Exception:
             logger.exception(
                 "Failed to generate a RAG response.",
@@ -130,13 +151,15 @@ class MessageService:
                     "user_id": str(current_user.id),
                 },
             )
-            event = {
+
+            error_event = {
                 "type": "error",
                 "error": {
                     "message": "The assistant could not generate a response.",
                 },
             }
-            yield f"data: {json.dumps(event)}\n\n"
+
+            yield f"data: {json.dumps(error_event)}\n\n"
 
     async def get_messages_by_conversation_id(
         self,
@@ -153,7 +176,9 @@ class MessageService:
         if conversation is None:
             raise ConversationNotFound()
 
-        return await self.message_repo.get_messages_by_conversation_id(
+        messages = await self.message_repo.get_messages_by_conversation_id(
             db=db,
             conversation_id=conversation_id,
         )
+
+        return messages

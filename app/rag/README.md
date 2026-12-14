@@ -1015,6 +1015,14 @@ data: {"type":"done", ...}
 
 The exact event format is controlled by `MessageService`.
 
+Token content is plain text and can contain Markdown. The browser renders the
+same supported Markdown formats during streaming and when loading saved
+messages. Bare HTTP, HTTPS, and `www.` URLs are clickable; embedded HTML is
+displayed as text, and Markdown links only activate HTTP, HTTPS, and mailto
+URLs. Bold and italic emphasis, including underscore-delimited emphasis,
+nested ordered/unordered lists, and horizontal rules are supported. Keep the
+SSE event shape unchanged when updating the frontend renderer.
+
 ---
 
 # 26. API and Worker Separation

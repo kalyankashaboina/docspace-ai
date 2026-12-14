@@ -1,6 +1,6 @@
 import {
-    setStreaming,
-} from "./state.js";
+    updateAssistantMessage as renderAssistantMessage,
+} from "./messages.js";
 
 
 // ============================================================
@@ -11,9 +11,6 @@ export async function streamMessage(
     conversationId,
     content,
 ) {
-    setStreaming(true);
-
-
     const response =
         await fetch(
             `http://localhost:8000/conversations/${conversationId}/messages/stream`,
@@ -183,7 +180,7 @@ console.log(
             container.scrollHeight;
 
 
-        return bubble;
+        return wrapper;
     }
 
 
@@ -200,8 +197,10 @@ console.log(
         }
 
 
-        assistantElement.textContent =
-            assistantContent;
+        renderAssistantMessage(
+            assistantElement,
+            assistantContent,
+        );
 
 
         const container =
@@ -427,11 +426,20 @@ console.log(
 
 
             if (value) {
+                const decodedChunk =
+                    decoder.decode(
+                        value,
+                        {
+                            stream: true,
+                        },
+                    );
 
                 console.log(
                     "Decoded chunk:",
-                    decoder.decode(value),
+                    decodedChunk,
                 );
+
+                buffer += decodedChunk;
             }
 
             console.log(
@@ -442,15 +450,6 @@ console.log(
             if (done) {
                 break;
             }
-
-
-            buffer +=
-                decoder.decode(
-                    value,
-                    {
-                        stream: true,
-                    },
-                );
 
 
             /*
@@ -505,8 +504,6 @@ console.log(
     } finally {
 
         reader.releaseLock();
-
-        setStreaming(false);
     }
 
 
