@@ -20,7 +20,7 @@
             ]
         },
         {
-            "name": "Worker Attach to worker container",
+            "name": "Ingestion Worker Attach to worker container",
             "type": "debugpy",
             "request": "attach",
             "connect": {
