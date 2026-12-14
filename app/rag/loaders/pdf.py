@@ -4,9 +4,10 @@ from pathlib import Path
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 
+from app.config.constants import UPLOADS_DIR
 from app.rag.loaders.base import BaseLoader
-
 from app.utils.logger import get_logger
+
 logger=get_logger(__name__)
 
 class PDFLoader(BaseLoader):
@@ -114,7 +115,7 @@ class PDFLoader(BaseLoader):
 
 def test_load() -> None:
     """Test PDFLoader.load() independently."""
-    pdf_path = Path("uploads/sample.pdf")
+    pdf_path = UPLOADS_DIR / "sample.pdf"
 
     logger.info("Testing PDFLoader.load(): %s", pdf_path.resolve())
 
@@ -136,7 +137,7 @@ def test_load() -> None:
 
 def test_lazy_load() -> None:
     """Test PDFLoader.lazy_load() independently."""
-    pdf_path = Path("uploads/sample.pdf")
+    pdf_path = UPLOADS_DIR / "sample.pdf"
 
     logger.info("Testing PDFLoader.lazy_load(): %s", pdf_path.resolve())
 

@@ -796,8 +796,10 @@ other relational data
 Uploaded document files are stored under the Git-ignored `uploads/` directory,
 shared by the API and ingestion worker. The worker reads the original file from
 this directory when indexing it; document bytes are not written to PostgreSQL
-for new uploads. On startup, the worker moves older database-stored uploads to
-this directory and clears their legacy database file data.
+for new uploads. This directory is anchored to the project root in
+`app/config/constants.py`, so its location does not depend on the process
+working directory. On startup, the worker moves older database-stored uploads
+to this directory and clears their legacy database file data.
 
 ### ChromaDB
 

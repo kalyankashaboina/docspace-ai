@@ -2,7 +2,7 @@ from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
-DOCUMENT_STORAGE_ROOT = Path("uploads")
+from app.config.constants import UPLOADS_DIR
 
 
 def store_document_file(
@@ -58,7 +58,7 @@ def resolve_document_file_path(storage_path: str) -> Path:
     ):
         raise ValueError("Invalid document storage path.")
 
-    root = DOCUMENT_STORAGE_ROOT.resolve()
+    root = UPLOADS_DIR.resolve()
     resolved_path = root.joinpath(*relative_path.parts).resolve()
 
     if not resolved_path.is_relative_to(root):
