@@ -4,19 +4,12 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from alembic import context
-
-from app.config.database import Base
-from app.config.settings import settings
-
 # Import ALL SQLAlchemy models so they are registered
 # in Base.metadata before Alembic compares the schema.
-from app.models.user import User
-from app.models.document import Document
-from app.models.ingestion_job import IngestionJob
-from app.models.conversation import Conversation
-from app.models.message import Message
-
+import app.models  # noqa: F401
+from alembic import context
+from app.config.database import Base
+from app.config.settings import settings
 
 config = context.config
 

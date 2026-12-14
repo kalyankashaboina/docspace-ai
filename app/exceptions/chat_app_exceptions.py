@@ -84,6 +84,26 @@ class DocumentNotFound(AppException):
     detail = "Document not found"
 
 
+class DocumentFileNotFound(AppException):
+    status_code = 404
+    detail = "Document file not found"
+
+
+class ArtifactNotFound(AppException):
+    status_code = 404
+    detail = "Artifact not found"
+
+
+class ArtifactFileNotFound(AppException):
+    status_code = 404
+    detail = "Artifact file not found"
+
+
+class ArtifactEmpty(AppException):
+    status_code = 400
+    detail = "Artifact file is empty"
+
+
 class DocumentArchived(AppException):
     status_code = 409
     detail = "Document is archived"

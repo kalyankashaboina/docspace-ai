@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.config.database import Base
 
 if TYPE_CHECKING:
+    from app.models.artifact import Artifact
     from app.models.message import Message
     from app.models.user import User
 
@@ -41,4 +42,9 @@ class Conversation(Base):
         back_populates="conversation",
         cascade="all, delete-orphan",
         order_by="Message.created_at",
+    )
+
+    artifacts: Mapped[list["Artifact"]] = relationship(
+        back_populates="conversation",
+        passive_deletes=True,
     )
