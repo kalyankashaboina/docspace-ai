@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.chat_app_exceptions import UserAlreadyExists, UserNotFound
 from app.models.user import User
+from app.rag.store.factory import get_vector_store
 from app.repositories.user import UserRepo
 from app.schemas.users import UserCreate, UserUpdate
 
@@ -43,4 +44,5 @@ class UserService:
         user = await self.repo.get_by_id(db, user_id)
         if user is None:
             raise UserNotFound()
+        await get_vector_store().delete_user(str(user.id))
         return await self.repo.delete_user(db, user)

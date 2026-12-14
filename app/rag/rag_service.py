@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -28,7 +28,7 @@ class RAGService:
         *,
         user_id: str,
         document_id: str | UUID | None = None,
-        document_ids: list[str | UUID] | None = None,
+        document_ids: Sequence[str | UUID] | None = None,
         top_k: int = 5,
     ) -> RAGAnswer:
         question = validate_question(
@@ -74,7 +74,7 @@ class RAGService:
         *,
         user_id: str,
         document_id: str | UUID | None = None,
-        document_ids: list[str | UUID] | None = None,
+        document_ids: Sequence[str | UUID] | None = None,
         top_k: int = 5,
     ) -> RAGAnswerStream:
         question = validate_question(

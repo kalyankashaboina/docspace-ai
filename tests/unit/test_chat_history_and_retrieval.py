@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
-from app.rag import retrieval
+from app.rag.retrieval import retrieval
 from app.schemas.message import MessageCreate
 from app.services import message as message_module
 from app.services.message import MessageService
@@ -12,16 +12,15 @@ from app.services.message import MessageService
 def test_retrieve_uses_database_authorized_document_ids(
     monkeypatch,
 ) -> None:
-    embedder = MagicMock()
-    embedder.embed_query = AsyncMock(return_value=[0.1, 0.2])
+    embed_query = AsyncMock(return_value=[0.1, 0.2])
     vector_store = MagicMock()
     vector_store.search_chunks = AsyncMock(return_value=[])
 
-    monkeypatch.setattr(retrieval, "get_embedder", lambda: embedder)
+    monkeypatch.setattr(retrieval, "embed_query", embed_query)
     monkeypatch.setattr(retrieval, "get_vector_store", lambda: vector_store)
 
     asyncio.run(
-        retrieval.retrieve(
+        retrieval.retrieve_chunks(
             question="Find information",
             user_id="user-1",
             document_ids=["document-1", "document-2"],
@@ -31,7 +30,10 @@ def test_retrieve_uses_database_authorized_document_ids(
     vector_store.search_chunks.assert_awaited_once_with(
         embedding=[0.1, 0.2],
         top_k=5,
-        filters={"document_id": {"$in": ["document-1", "document-2"]}},
+        filters={
+            "user_id": "user-1",
+            "document_id": {"$in": ["document-1", "document-2"]},
+        },
     )
 
 

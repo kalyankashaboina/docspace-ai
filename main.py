@@ -8,6 +8,7 @@ from app.config.database import database
 from app.config.settings import settings
 from app.exceptions.chat_app_exceptions import AppException
 from app.middleware.logging_middleware import logger_middleware
+
 # from app.routers.artifact import router as artifact_router
 from app.routers.auth import router as auth
 from app.routers.conversation import router as conversation_router

@@ -101,7 +101,7 @@ AI_training_L1_Batch_01/
 ├── worker.py      worker entry point
 ├── compose.yaml   local services
 ├── Dockerfile
-├── pyproject.toml / requirements.txt / uv.lock
+├── pyproject.toml / uv.lock
 └── README.md
 ```
 
@@ -179,9 +179,13 @@ AZURE_OPENAI_DEPLOYMENT=<your-deployment>
 # Optional; defaults to AZURE_OPENAI_DEPLOYMENT and must support vision
 AZURE_OPENAI_VISION_DEPLOYMENT=<your-vision-deployment>
 
+VECTOR_STORE_BACKEND=qdrant
 QDRANT_HOST=qdrant
 QDRANT_PORT=6333
 QDRANT_COLLECTION_NAME=documents
+CHROMA_HOST=chroma
+CHROMA_PORT=8000
+CHROMA_COLLECTION_NAME=documents
 ```
 
 The application appends `DATABASE_NAME` to `DATABASE_URL`. See `.env.example`

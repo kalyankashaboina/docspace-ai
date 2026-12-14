@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +44,7 @@ async def crete_user(
 
 @router.get("/{user_id}", response_model=ApiResponse[UserResponse])
 async def get_by_id(
-    user_id: int,
+    user_id: UUID,
     db: AsyncSession = Depends(get_db),
     service: UserService = Depends(get_user_service),
 ):
@@ -52,9 +54,9 @@ async def get_by_id(
     )
 
 
-@router.patch("/user_id", response_model=ApiResponse[UserResponse])
+@router.patch("/{user_id}", response_model=ApiResponse[UserResponse])
 async def update_user_by_id(
-    user_id: int,
+    user_id: UUID,
     user_update: UserUpdate,
     db: AsyncSession = Depends(get_db),
     service: UserService = Depends(get_user_service),
@@ -65,9 +67,9 @@ async def update_user_by_id(
     )
 
 
-@router.delete("/user_id", response_model=ApiResponse[bool])
+@router.delete("/{user_id}", response_model=ApiResponse[bool])
 async def delete_user_by_id(
-    user_id: int,
+    user_id: UUID,
     db: AsyncSession = Depends(get_db),
     service: UserService = Depends(get_user_service),
 ):

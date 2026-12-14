@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from uuid import UUID
 
 from app.rag.embedding.embedder import embed_query
 from app.rag.exceptions import RAGValidationError
 from app.rag.models.entities import RetrievedChunk
-from app.rag.store.qdrant import search_chunks
+from app.rag.store.factory import get_vector_store
 
 
 async def retrieve_chunks(
@@ -13,7 +14,7 @@ async def retrieve_chunks(
     question: str,
     user_id: str,
     document_id: str | UUID | None = None,
-    document_ids: list[str | UUID] | None = None,
+    document_ids: Sequence[str | UUID] | None = None,
     top_k: int = 5,
 ) -> list[RetrievedChunk]:
     """Retrieve chunks belonging exclusively to the requested user."""
@@ -39,7 +40,7 @@ async def retrieve_chunks(
         },
     }
 
-    chunks = await search_chunks(
+    chunks = await get_vector_store().search_chunks(
         embedding=query_embedding,
         top_k=top_k,
         filters=filters,
@@ -80,10 +81,12 @@ def validate_top_k(top_k: int) -> None:
 def normalize_document_ids(
     *,
     document_id: str | UUID | None = None,
-    document_ids: list[str | UUID] | None = None,
+    document_ids: Sequence[str | UUID] | None = None,
 ) -> list[str]:
 
-    if document_ids is not None and not isinstance(document_ids, list):
+    if document_ids is not None and (
+        not isinstance(document_ids, Sequence) or isinstance(document_ids, str | bytes)
+    ):
         raise RAGValidationError()
 
     selected_document_ids = list(document_ids or [])

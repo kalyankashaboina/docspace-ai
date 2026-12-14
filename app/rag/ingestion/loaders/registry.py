@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from app.rag.exceptions import RAGUnsupportedSourceError
 from app.rag.ingestion.loaders.base import BaseLoader
 from app.rag.ingestion.loaders.docx import DOCXLoader
@@ -10,7 +12,7 @@ from app.rag.models.enums import SourceType
 
 
 def get_loader(source_type: SourceType) -> BaseLoader:
-    loaders = {
+    loaders: dict[SourceType, Callable[[], BaseLoader]] = {
         SourceType.PDF: PDFLoader,
         SourceType.DOCX: DOCXLoader,
         SourceType.XLSX: XLSXLoader,

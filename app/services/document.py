@@ -18,7 +18,7 @@ from app.models.ingestion_job import IngestionJobType
 from app.models.user import User
 from app.rag.exceptions import RAGUnsupportedSourceError
 from app.rag.ingestion.loaders.detector import detect_source_type
-from app.rag.store.qdrant import delete_document
+from app.rag.store.factory import get_vector_store
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 from app.storage.document_files import (
@@ -249,7 +249,7 @@ class DocumentService:
         storage_path = document.storage_path
 
         # Delete vectors first. If this fails, PostgreSQL remains unchanged.
-        await delete_document(str(document.id))
+        await get_vector_store().delete_document(str(document.id))
 
         try:
             # Delete the PostgreSQL record and commit the transaction.

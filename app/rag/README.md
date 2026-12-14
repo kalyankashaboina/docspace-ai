@@ -21,7 +21,7 @@ User Question
 Generate Query Embedding
       |
       v
-Search Qdrant
+Search the configured vector database
       |
       v
 Relevant Document Chunks
@@ -183,6 +183,9 @@ app/rag/
 ├── retrieval/
 │   └── retrieval.py
 ├── store/
+│   ├── base.py
+│   ├── factory.py
+│   ├── chroma.py
 │   └── qdrant.py
 ├── models/
 │   ├── entities.py
@@ -303,25 +306,24 @@ Chunking is performed before embeddings are generated.
 
 ---
 
-## `store/qdrant.py`
+## `store/`
 
-Responsible for vector storage and vector search.
+`base.py` defines the common `VectorStore` interface. `factory.py` selects
+the configured backend, and the Qdrant and Chroma modules implement the same
+operations for writing, searching, retrieving, and deleting chunks.
 
-The `store/qdrant.py` module exposes function-based vector operations:
+Set `VECTOR_STORE_BACKEND=qdrant` or `VECTOR_STORE_BACKEND=chroma` to select
+the backend. Qdrant is the default. Configure its endpoint and collection with
+`QDRANT_HOST`, `QDRANT_PORT`, and `QDRANT_COLLECTION_NAME`; configure Chroma
+with `CHROMA_HOST`, `CHROMA_PORT`, and `CHROMA_COLLECTION_NAME`.
 
-* `get_client()` creates/accesses the cached Qdrant client
-* `upsert_chunks()` stores or updates document chunks
-* `search_chunks()` performs vector similarity search and filtering
-* `delete_document()` removes a document's vectors
-* Deleting a document version (`delete_version`)
-* Removing older versions (`delete_old_versions`)
-
-Qdrant is the vector database used by the application. Its endpoint and
-collection are configured with `QDRANT_HOST`, `QDRANT_PORT`, and
-`QDRANT_COLLECTION_NAME`.
-Input and response validation failures use `RAGValidationError`; Qdrant
-connectivity and malformed search results use `RAGConnectionError` and
-`RAGRetrievalError`, respectively.
+Both backends support `upsert_chunks()`, `search_chunks()`, `get_chunk()`,
+`get_chunks()`, deletion by chunk ID, `delete_document()`,
+`delete_user()`, and metadata-filtered deletion with `delete_by_filter()`.
+Document ingestion, retrieval, and user/document deletion use the selected
+backend through `get_vector_store()`. Switching backends does not migrate
+existing vectors; point the chosen backend at a collection containing the
+desired data.
 
 ---
 

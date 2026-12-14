@@ -6,8 +6,8 @@ from app.config.database import database
 from app.rag.ingestion.pipeline import IngestionPipeline
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
-from app.workers.ingestion_worker import IngestionWorker
 from app.utils.logger import get_logger
+from app.workers.ingestion_worker import IngestionWorker
 
 logger = get_logger(__name__)
 

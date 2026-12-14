@@ -2,6 +2,7 @@ import base64
 import io
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage
@@ -85,7 +86,7 @@ class ImageLoader(BaseLoader):
         except Exception as error:
             raise RAGFileLoadError() from error
 
-        message_content: list[dict[str, object]] = [
+        message_content: list[str | dict[Any, Any]] = [
             {
                 "type": "text",
                 "text": (

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import traceback
 from datetime import datetime, timezone
+from typing import TypedDict
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -18,6 +19,15 @@ from app.repositories.ingestion_job import IngestionJobRepository
 from app.storage.document_files import resolve_document_file_path
 
 logger = logging.getLogger(__name__)
+
+
+class DocumentIngestionData(TypedDict):
+    file_path: str
+    filename: str | None
+    mime_type: str | None
+    document_id: str
+    document_version: int
+    user_id: str
 
 
 class IngestionWorker:
@@ -96,6 +106,8 @@ class IngestionWorker:
         current_batch = 0
 
         try:
+            document_data: DocumentIngestionData | None
+
             # Fetch document details in a short-lived session.
             async with self.session_factory() as session:
                 document = await self.document_repository.get_by_id_without_user(
@@ -110,6 +122,10 @@ class IngestionWorker:
                 elif document.version != document_version:
                     document_data = None
                     skip_reason = "Document version changed before ingestion started."
+
+                elif document.storage_path is None:
+                    document_data = None
+                    skip_reason = "Document storage path is missing."
 
                 else:
                     document_data = {
@@ -134,7 +150,7 @@ class IngestionWorker:
             if not file_path.is_file():
                 raise FileNotFoundError(f"Document file does not exist: {file_path}")
 
-            metadata = {
+            metadata: dict[str, object] = {
                 "document_id": document_data["document_id"],
                 "document_version": document_data["document_version"],
                 "user_id": document_data["user_id"],
@@ -215,7 +231,7 @@ class IngestionWorker:
 
             indexed_chunks = await self.pipeline.run(
                 file_path,
-                 user_id=document_data["user_id"],
+                user_id=document_data["user_id"],
                 filename=document_data["filename"],
                 mime_type=document_data["mime_type"],
                 metadata=metadata,

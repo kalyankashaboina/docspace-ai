@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 import math
 from functools import lru_cache
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from qdrant_client import QdrantClient, models
+from qdrant_client import AsyncQdrantClient, models
 
 from app.config.settings import settings
 from app.rag.exceptions import (
@@ -29,11 +28,11 @@ CHUNK_ID_FIELD = "chunk_id"
 
 
 @lru_cache(maxsize=1)
-def get_client() -> QdrantClient:
+def get_client() -> AsyncQdrantClient:
     """Return the cached Qdrant client."""
 
     try:
-        return QdrantClient(
+        return AsyncQdrantClient(
             host=settings.qdrant_host,
             port=settings.qdrant_port,
             api_key=settings.qdrant_api_key or None,
@@ -52,8 +51,7 @@ async def collection_exists() -> bool:
     """Check whether the collection exists."""
 
     try:
-        return await asyncio.to_thread(
-            get_client().collection_exists,
+        return await get_client().collection_exists(
             collection_name=get_collection_name(),
         )
     except Exception as error:
@@ -69,26 +67,27 @@ async def ensure_collection(vector_size: int) -> None:
         client = get_client()
         collection_name = get_collection_name()
 
-        exists = await asyncio.to_thread(
-            client.collection_exists,
+        exists = await client.collection_exists(
             collection_name=collection_name,
         )
 
         if exists:
-            info = await asyncio.to_thread(
-                client.get_collection,
+            info = await client.get_collection(
                 collection_name=collection_name,
             )
 
-            configured_size = info.config.params.vectors.size
+            vectors = info.config.params.vectors
+            if not isinstance(vectors, models.VectorParams):
+                raise RAGValidationError()
+
+            configured_size = vectors.size
 
             if configured_size != vector_size:
                 raise RAGValidationError()
 
             return
 
-        await asyncio.to_thread(
-            client.create_collection,
+        await client.create_collection(
             collection_name=collection_name,
             vectors_config=models.VectorParams(
                 size=vector_size,
@@ -106,8 +105,7 @@ async def get_collection_info() -> Any:
     """Get collection information."""
 
     try:
-        return await asyncio.to_thread(
-            get_client().get_collection,
+        return await get_client().get_collection(
             collection_name=get_collection_name(),
         )
     except Exception as error:
@@ -221,8 +219,7 @@ async def save_chunks(
         )
     ]
 
-    await asyncio.to_thread(
-        get_client().upsert,
+    await get_client().upsert(
         collection_name=get_collection_name(),
         points=points,
         wait=True,
@@ -264,7 +261,7 @@ async def get_chunks(
 
     points_by_id = {point.id: point for point in points}
 
-    retrieved = []
+    retrieved: list[RetrievedChunk] = []
 
     for chunk_id in chunk_ids:
         point = points_by_id.get(generate_point_id(chunk_id))
@@ -289,8 +286,7 @@ async def get_points(
         return []
 
     try:
-        return await asyncio.to_thread(
-            get_client().retrieve,
+        return await get_client().retrieve(
             collection_name=get_collection_name(),
             ids=point_ids,
             with_payload=True,
@@ -307,10 +303,9 @@ async def delete_points(point_ids: list[str]) -> None:
         return
 
     try:
-        await asyncio.to_thread(
-            get_client().delete,
+        await get_client().delete(
             collection_name=get_collection_name(),
-            points_selector=models.PointIdsList(points=point_ids),
+            points_selector=models.PointIdsList(points=[*point_ids]),
             wait=True,
         )
     except Exception as error:
@@ -331,8 +326,7 @@ async def update_chunk_metadata(
     validate_chunk_id(chunk_id)
 
     try:
-        await asyncio.to_thread(
-            get_client().set_payload,
+        await get_client().set_payload(
             collection_name=get_collection_name(),
             payload={
                 METADATA_FIELD: clean_metadata(metadata),
@@ -363,8 +357,7 @@ async def search_chunks(
     try:
         query_filter = build_search_filter(filters) if filters else None
 
-        results = await asyncio.to_thread(
-            get_client().query_points,
+        results = await get_client().query_points(
             collection_name=get_collection_name(),
             query=embedding,
             query_filter=query_filter,
@@ -412,6 +405,13 @@ async def delete_document(document_id: str) -> None:
     validate_document_id(document_id)
 
     await delete_by_filter({"document_id": document_id})
+
+
+async def delete_user(user_id: str) -> None:
+    """Delete all chunks belonging to a user."""
+
+    validate_user_id(user_id)
+    await delete_by_filter({"user_id": user_id})
 
 
 async def delete_version(
@@ -467,8 +467,7 @@ async def delete_by_filter(
     query_filter = build_search_filter(filters)
 
     try:
-        await asyncio.to_thread(
-            get_client().delete,
+        await get_client().delete(
             collection_name=get_collection_name(),
             points_selector=models.FilterSelector(
                 filter=query_filter,
@@ -487,8 +486,7 @@ async def delete_collection() -> None:
         if not await collection_exists():
             return
 
-        await asyncio.to_thread(
-            get_client().delete_collection,
+        await get_client().delete_collection(
             collection_name=get_collection_name(),
         )
     except Exception as error:
@@ -584,6 +582,13 @@ def validate_document_id(document_id: str) -> None:
         raise RAGValidationError()
 
 
+def validate_user_id(user_id: str) -> None:
+    """Validate a user ID."""
+
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise RAGValidationError()
+
+
 def validate_version(version: int) -> None:
     """Validate document version."""
 
@@ -630,7 +635,9 @@ def build_search_filter(
     if not isinstance(filters, dict) or not filters:
         raise RAGValidationError()
 
-    conditions = [build_filter_condition(key, value) for key, value in filters.items()]
+    conditions: list[models.Condition] = [
+        build_filter_condition(key, value) for key, value in filters.items()
+    ]
 
     return models.Filter(must=conditions)
 
@@ -638,14 +645,14 @@ def build_search_filter(
 def build_filter_condition(
     key: str,
     value: Any,
-) -> models.FieldCondition | models.Filter:
+) -> models.Condition:
     """Build an individual Qdrant filter condition."""
 
     if key in {"$and", "$or"}:
         if not isinstance(value, list) or not value:
             raise RAGValidationError()
 
-        conditions = []
+        conditions: list[models.Condition] = []
 
         for item in value:
             if not isinstance(item, dict) or len(item) != 1:
@@ -716,6 +723,12 @@ def build_filter_condition(
         and not math.isfinite(value)
     ):
         raise RAGValidationError()
+
+    if isinstance(value, float):
+        return models.FieldCondition(
+            key=payload_key,
+            range=models.Range(gte=value, lte=value),
+        )
 
     return models.FieldCondition(
         key=payload_key,

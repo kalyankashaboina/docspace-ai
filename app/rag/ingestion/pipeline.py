@@ -16,7 +16,7 @@ from app.rag.ingestion.loaders.detector import detect_source_type
 from app.rag.ingestion.loaders.registry import get_loader
 from app.rag.models.entities import DocumentChunk
 from app.rag.models.enums import SourceType
-from app.rag.store.qdrant import upsert_chunks
+from app.rag.store.factory import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -213,7 +213,7 @@ class IngestionPipeline:
                 batch_number,
             )
 
-        await upsert_chunks(
+        await get_vector_store().upsert_chunks(
             records,
             embeddings,
         )

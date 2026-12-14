@@ -61,6 +61,14 @@ async def add_chunks(
         raise RAGStorageError() from error
 
 
+async def upsert_chunks(
+    chunks: list[DocumentChunk],
+    embeddings: list[list[float]],
+) -> None:
+    """Insert new chunks or update existing chunks."""
+    await add_chunks(chunks, embeddings)
+
+
 async def search_chunks(
     embedding: list[float],
     top_k: int,
@@ -86,10 +94,62 @@ async def search_chunks(
     return convert_search_results(results)
 
 
+async def get_chunk(chunk_id: str) -> RetrievedChunk | None:
+    """Get one chunk by its original ID."""
+    chunks = await get_chunks([chunk_id])
+    return chunks[0] if chunks else None
+
+
+async def get_chunks(chunk_ids: list[str]) -> list[RetrievedChunk]:
+    """Get multiple chunks by their original IDs."""
+    if not chunk_ids:
+        return []
+
+    for chunk_id in chunk_ids:
+        validate_chunk_id(chunk_id)
+
+    try:
+        results = await asyncio.to_thread(
+            get_collection().get,
+            ids=chunk_ids,
+            include=["documents", "metadatas"],
+        )
+    except Exception as error:
+        raise RAGStorageError() from error
+
+    return convert_get_results(results)
+
+
+async def delete_chunk(chunk_id: str) -> None:
+    """Delete one chunk by ID."""
+    validate_chunk_id(chunk_id)
+    await delete_chunks([chunk_id])
+
+
+async def delete_chunks(chunk_ids: list[str]) -> None:
+    """Delete multiple chunks by ID."""
+    if not chunk_ids:
+        return
+
+    for chunk_id in chunk_ids:
+        validate_chunk_id(chunk_id)
+
+    try:
+        await asyncio.to_thread(get_collection().delete, ids=chunk_ids)
+    except Exception as error:
+        raise RAGStorageError() from error
+
+
 async def delete_document(document_id: str) -> None:
     """Delete all chunks belonging to a document."""
     validate_document_id(document_id)
     await delete_by_filter({"document_id": document_id})
+
+
+async def delete_user(user_id: str) -> None:
+    """Delete all chunks belonging to a user."""
+    validate_user_id(user_id)
+    await delete_by_filter({"user_id": user_id})
 
 
 async def delete_version(document_id: str, version: int) -> None:
@@ -190,6 +250,18 @@ def validate_document_id(document_id: str) -> None:
     """Validate a document ID."""
 
     if not isinstance(document_id, str) or not document_id.strip():
+        raise RAGValidationError()
+
+
+def validate_user_id(user_id: str) -> None:
+    """Validate a user ID."""
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise RAGValidationError()
+
+
+def validate_chunk_id(chunk_id: str) -> None:
+    """Validate a chunk ID."""
+    if not isinstance(chunk_id, str) or not chunk_id.strip():
         raise RAGValidationError()
 
 
@@ -314,3 +386,51 @@ def convert_search_results(
         )
 
     return retrieved_chunks
+
+
+def convert_get_results(
+    results: dict[str, Any],
+) -> list[RetrievedChunk]:
+    """Convert ChromaDB get results into RetrievedChunk objects."""
+    ids = results.get("ids")
+    documents = results.get("documents")
+    metadatas = results.get("metadatas")
+
+    if (
+        not isinstance(ids, list)
+        or not isinstance(documents, list)
+        or not isinstance(metadatas, list)
+        or len(ids) != len(documents)
+        or len(ids) != len(metadatas)
+    ):
+        raise RAGRetrievalError()
+
+    chunks: list[RetrievedChunk] = []
+
+    for rank, (chunk_id, content, metadata) in enumerate(
+        zip(ids, documents, metadatas, strict=True),
+        start=1,
+    ):
+        if not isinstance(chunk_id, str) or not chunk_id:
+            raise RAGRetrievalError()
+        if not isinstance(content, str):
+            raise RAGRetrievalError()
+        if metadata is None:
+            metadata = {}
+        if not isinstance(metadata, dict):
+            raise RAGRetrievalError()
+
+        chunks.append(
+            RetrievedChunk(
+                chunk=DocumentChunk(
+                    id=chunk_id,
+                    content=content,
+                    metadata=metadata,
+                ),
+                score=0.0,
+                rank=rank,
+                retrieval_method="vector",
+            )
+        )
+
+    return chunks

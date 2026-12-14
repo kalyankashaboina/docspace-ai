@@ -1,23 +1,25 @@
 import asyncio
 from uuid import uuid4
 
+from sqlalchemy import Connection, delete
+
 from app.config.database import database
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.user import User
 
 
+def clear_seed_data(connection: Connection) -> None:
+    connection.execute(delete(Message))
+    connection.execute(delete(Conversation))
+    connection.execute(delete(User))
+
+
 async def seed() -> None:
     async with database.engine.begin() as conn:
         # Seed data is for development/testing.
         # Clear existing data so running the seed is repeatable.
-        await conn.run_sync(
-            lambda sync_conn: (
-                sync_conn.execute(Message.__table__.delete()),
-                sync_conn.execute(Conversation.__table__.delete()),
-                sync_conn.execute(User.__table__.delete()),
-            )
-        )
+        await conn.run_sync(clear_seed_data)
 
     async with database.session_factory() as db:
         user = User(

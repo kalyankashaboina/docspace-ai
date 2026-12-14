@@ -20,25 +20,22 @@ from app.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-class _NoRedirectSession(Session):
-    def __init__(self) -> None:
-        super().__init__()
-        self.trust_env = False
-
-    def get(self, url: str, **kwargs: Any) -> Response:
-        kwargs["allow_redirects"] = False
-        response = super().get(url, **kwargs)
-        if 300 <= response.status_code < 400:
-            response.close()
-            raise HTTPError("URL redirects are not allowed.")
-        return response
+def _reject_redirect(response: Response, *args: Any, **kwargs: Any) -> Response:
+    if 300 <= response.status_code < 400:
+        response.close()
+        raise HTTPError("URL redirects are not allowed.")
+    return response
 
 
 def _create_web_loader(url: str) -> WebBaseLoader:
+    session = Session()
+    session.trust_env = False
+    session.hooks["response"].append(_reject_redirect)
+
     return WebBaseLoader(
         web_paths=(url,),
-        session=_NoRedirectSession(),
-        requests_kwargs={"timeout": (3.05, 15)},
+        session=session,
+        requests_kwargs={"timeout": (3.05, 15), "allow_redirects": False},
         raise_for_status=True,
         trust_env=False,
     )
@@ -55,11 +52,11 @@ def _raise_sanitized_request_error(error: RequestException) -> NoReturn:
 class URLLoader(BaseLoader):
     def load(
         self,
-        source: str,
+        source: str | Path,
         *,
         metadata: dict[str, object] | None = None,
     ) -> list[Document]:
-        normalized_source = self._validate_source(source)
+        normalized_source = self._validate_source(str(source))
 
         loader = _create_web_loader(normalized_source)
         try:
@@ -84,11 +81,11 @@ class URLLoader(BaseLoader):
 
     def lazy_load(
         self,
-        source: str,
+        source: str | Path,
         *,
         metadata: dict[str, object] | None = None,
     ) -> Iterator[Document]:
-        normalized_source = self._validate_source(source)
+        normalized_source = self._validate_source(str(source))
 
         loader = _create_web_loader(normalized_source)
         source_metadata = metadata or {}
@@ -124,10 +121,12 @@ class URLLoader(BaseLoader):
             port = parsed_url.port
             if port is None:
                 port = 443 if parsed_url.scheme == "https" else 80
-            addresses = {
-                ipaddress.ip_address(address_info[4][0].split("%", 1)[0])
-                for address_info in socket.getaddrinfo(hostname, port)
-            }
+            addresses = set()
+            for address_info in socket.getaddrinfo(hostname, port):
+                address = address_info[4][0]
+                if not isinstance(address, str):
+                    raise RAGValidationError()
+                addresses.add(ipaddress.ip_address(address.split("%", 1)[0]))
         except ValueError as error:
             raise RAGValidationError() from error
         except OSError as error:

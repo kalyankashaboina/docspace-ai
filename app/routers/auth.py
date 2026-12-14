@@ -108,11 +108,19 @@ async def google_callback(
             )
 
         user_info_dict = await get_google_userinfo(token)
-        user_info: GoogleUserInfo = {  # type: ignore
-            "sub": user_info_dict.get("sub"),
-            "email": user_info_dict.get("email"),
-            "name": user_info_dict.get("name"),
+        subject = user_info_dict.get("sub")
+        email = user_info_dict.get("email")
+        name = user_info_dict.get("name")
+
+        if not isinstance(subject, str) or not isinstance(email, str):
+            raise GoogleUserInfoError()
+
+        user_info: GoogleUserInfo = {
+            "sub": subject,
+            "email": email,
         }
+        if isinstance(name, str):
+            user_info["name"] = name
 
     except (
         InvalidOAuthState,

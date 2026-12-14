@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.config.constants import VectorStoreBackend
+
 
 class Settings(BaseSettings):
     database_url: str
@@ -39,10 +41,14 @@ class Settings(BaseSettings):
     azure_openai_api_version: str
 
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    vector_store_backend: VectorStoreBackend = VectorStoreBackend.qdrant
     qdrant_host: str = "qdrant"
     qdrant_port: int = 6333
     qdrant_api_key: str | None = None
     qdrant_collection_name: str = "documents"
+    chroma_host: str = "chroma"
+    chroma_port: int = 8000
+    chroma_collection_name: str = "documents"
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -53,4 +59,4 @@ class Settings(BaseSettings):
 
 
 # Pydantic Settings loads these values from .env/environment.
-settings = Settings()  # pyright: ignore[reportCallIssue]
+settings = Settings()  # type: ignore[call-arg]  # pyright: ignore[reportCallIssue]
