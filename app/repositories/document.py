@@ -82,7 +82,7 @@ class DocumentRepository:
         )
 
         result = await db.execute(statement)
-        res=list(result.scalars().all())
+        res = list(result.scalars().all())
         return res
 
     async def get_by_content_hash(
@@ -204,7 +204,7 @@ class DocumentRepository:
 
         result = await db.execute(statement)
 
-        res= result.scalar_one_or_none()
+        res = result.scalar_one_or_none()
         return res
 
     async def get_ingestion_state(

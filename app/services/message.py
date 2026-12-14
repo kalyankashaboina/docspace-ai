@@ -2,12 +2,12 @@ import json
 from collections.abc import AsyncGenerator
 from uuid import UUID
 
+from app.rag.rag_service import RAGService
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.chat_app_exceptions import ConversationNotFound
 from app.models.message import Message
 from app.models.user import User
-from app.rag.service import RAGService
 from app.repositories.conversation import ConversationRepository
 from app.repositories.document import DocumentRepository
 from app.repositories.message import MessageRepository

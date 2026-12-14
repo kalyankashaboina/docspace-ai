@@ -179,4 +179,3 @@ class IngestionJob(Base):
         "Document",
         back_populates="ingestion_jobs",
     )
-

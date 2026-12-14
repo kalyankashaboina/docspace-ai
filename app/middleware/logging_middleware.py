@@ -6,7 +6,6 @@ from fastapi import Request, Response
 
 from app.utils.logger import get_logger, request_id
 
-
 logger = get_logger("request")
 
 
@@ -39,10 +38,7 @@ async def logger_middleware(
         response = await call_next(request)
 
         # Skip logging for excluded paths and methods.
-        if (
-            request.url.path in EXCLUDED_PATHS
-            or request.method in EXCLUDED_METHODS
-        ):
+        if request.url.path in EXCLUDED_PATHS or request.method in EXCLUDED_METHODS:
             return response
 
         duration_ms = round(

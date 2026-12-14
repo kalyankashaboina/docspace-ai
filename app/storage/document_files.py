@@ -1,4 +1,3 @@
-
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
@@ -45,9 +44,7 @@ def resolve_document_file_path(storage_path: str) -> Path:
     resolved_path = root.joinpath(*relative_path.parts).resolve()
 
     if not resolved_path.is_relative_to(root):
-        raise ValueError(
-            "Document storage path is outside the uploads directory."
-        )
+        raise ValueError("Document storage path is outside the uploads directory.")
 
     return resolved_path
 
@@ -80,4 +77,3 @@ def delete_document_files(
             raise ValueError("Storage path does not belong to this user.")
 
         delete_document_file(storage_path)
-

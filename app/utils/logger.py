@@ -4,11 +4,9 @@ import sys
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+
 from app.config.constants import LOGS_DIR
-
 from app.config.settings import settings
-
 
 request_id: ContextVar[str] = ContextVar("request_id", default="-")
 
@@ -34,9 +32,7 @@ class JSONFormatter(logging.Formatter):
         }
 
         if record.exc_info:
-            log_data["exception"] = self.formatException(
-                record.exc_info
-            )
+            log_data["exception"] = self.formatException(record.exc_info)
 
         return json.dumps(log_data, ensure_ascii=False)
 
@@ -73,6 +69,7 @@ def create_local_file_handler(
 
     return file_handler
 
+
 def configure_logging() -> None:
     """Configure terminal and environment-specific logging."""
 
@@ -91,15 +88,11 @@ def configure_logging() -> None:
     formatter = JSONFormatter()
 
     # Terminal logging is enabled in every environment.
-    handlers: list[logging.Handler] = [
-        create_console_handler(formatter, log_level)
-    ]
+    handlers: list[logging.Handler] = [create_console_handler(formatter, log_level)]
 
     # Local file logging can be removed independently later.
     if settings.environment == "local":
-        handlers.append(
-            create_local_file_handler(formatter, log_level)
-        )
+        handlers.append(create_local_file_handler(formatter, log_level))
 
     logging.basicConfig(
         level=log_level,

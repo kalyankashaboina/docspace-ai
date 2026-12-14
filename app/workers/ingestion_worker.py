@@ -6,13 +6,13 @@ import traceback
 from datetime import datetime, timezone
 from uuid import UUID
 
+from app.rag.ingestion_pipeline import IngestionPipeline
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.ingestion_job import (
     IngestionJobStatus,
     IngestionStage,
 )
-from app.rag.ingestion_pipeline import IngestionPipeline
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 from app.storage.document_files import resolve_document_file_path
@@ -33,9 +33,7 @@ class IngestionWorker:
         stale_after_seconds: int = 900,
     ) -> None:
         if stale_after_seconds <= 0:
-            raise ValueError(
-                "stale_after_seconds must be greater than zero."
-            )
+            raise ValueError("stale_after_seconds must be greater than zero.")
 
         self.session_factory = session_factory
         self.document_repository = document_repository
@@ -100,11 +98,9 @@ class IngestionWorker:
         try:
             # Fetch document details in a short-lived session.
             async with self.session_factory() as session:
-                document = (
-                    await self.document_repository.get_by_id_without_user(
-                        session,
-                        document_id=document_id,
-                    )
+                document = await self.document_repository.get_by_id_without_user(
+                    session,
+                    document_id=document_id,
                 )
 
                 if document is None:
@@ -113,9 +109,7 @@ class IngestionWorker:
 
                 elif document.version != document_version:
                     document_data = None
-                    skip_reason = (
-                        "Document version changed before ingestion started."
-                    )
+                    skip_reason = "Document version changed before ingestion started."
 
                 else:
                     document_data = {
@@ -135,14 +129,10 @@ class IngestionWorker:
                 )
                 return True
 
-            file_path = resolve_document_file_path(
-                document_data["file_path"]
-            )
+            file_path = resolve_document_file_path(document_data["file_path"])
 
             if not file_path.is_file():
-                raise FileNotFoundError(
-                    f"Document file does not exist: {file_path}"
-                )
+                raise FileNotFoundError(f"Document file does not exist: {file_path}")
 
             metadata = {
                 "document_id": document_data["document_id"],
@@ -183,22 +173,15 @@ class IngestionWorker:
                     )
 
                 async with self.session_factory() as progress_session:
-                    progress_job = (
-                        await self.ingestion_job_repository.get_by_id(
-                            progress_session,
-                            job_id=job_id,
-                        )
+                    progress_job = await self.ingestion_job_repository.get_by_id(
+                        progress_session,
+                        job_id=job_id,
                     )
 
                     if progress_job is None:
-                        raise RuntimeError(
-                            f"Ingestion job {job_id} no longer exists."
-                        )
+                        raise RuntimeError(f"Ingestion job {job_id} no longer exists.")
 
-                    if (
-                        progress_job.status
-                        != IngestionJobStatus.PROCESSING
-                    ):
+                    if progress_job.status != IngestionJobStatus.PROCESSING:
                         raise RuntimeError(
                             f"Ingestion job {job_id} is no longer processing."
                         )
@@ -247,14 +230,11 @@ class IngestionWorker:
                 )
 
                 if job is None:
-                    raise RuntimeError(
-                        f"Ingestion job {job_id} no longer exists."
-                    )
+                    raise RuntimeError(f"Ingestion job {job_id} no longer exists.")
 
                 if job.status != IngestionJobStatus.PROCESSING:
                     raise RuntimeError(
-                        f"Cannot complete job {job_id}: "
-                        f"current status is {job.status}."
+                        f"Cannot complete job {job_id}: current status is {job.status}."
                     )
 
                 await self.ingestion_job_repository.mark_completed(
@@ -266,8 +246,7 @@ class IngestionWorker:
                 await session.commit()
 
             logger.info(
-                "Ingestion completed: job_id=%s document_id=%s "
-                "indexed_chunks=%s",
+                "Ingestion completed: job_id=%s document_id=%s indexed_chunks=%s",
                 job_id,
                 document_id,
                 indexed_chunks,
@@ -348,8 +327,7 @@ class IngestionWorker:
 
             if job.status != IngestionJobStatus.PROCESSING:
                 logger.warning(
-                    "Cannot skip job outside PROCESSING status: "
-                    "job_id=%s status=%s",
+                    "Cannot skip job outside PROCESSING status: job_id=%s status=%s",
                     job_id,
                     job.status,
                 )
