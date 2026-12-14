@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -40,10 +40,18 @@ class ConversationRepository:
         db: AsyncSession,
         user_id: UUID,
     ) -> list[Conversation]:
+        last_message_at = (
+            select(func.max(Message.created_at))
+            .where(Message.conversation_id == Conversation.id)
+            .scalar_subquery()
+        )
         statement = (
             select(Conversation)
             .where(Conversation.user_id == user_id)
-            .order_by(Conversation.id)
+            .order_by(
+                last_message_at.desc().nullslast(),
+                Conversation.id.desc(),
+            )
         )
 
         result = await db.execute(statement)

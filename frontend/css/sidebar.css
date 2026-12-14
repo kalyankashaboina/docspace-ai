@@ -74,6 +74,38 @@
     gap: 3px;
 }
 
+.conversation-list-state {
+    padding: 10px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.conversation-retry-button {
+    margin: 4px 10px 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: white;
+    color: var(--text-primary);
+    font-size: 12px;
+}
+
+.conversation-retry-button:hover {
+    background: #f7f7f8;
+}
+
+#new-chat-button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+
+.conversation-open-button:disabled,
+.conversation-menu-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
 .conversation-item {
     position: relative;
 

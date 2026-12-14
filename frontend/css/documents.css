@@ -14,6 +14,11 @@
         4px
         8px;
 
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+
     overflow: hidden;
 
     color: var(--text-secondary);
@@ -36,6 +41,13 @@
 
 .document-upload-status.loading {
     color: var(--text-secondary);
+}
+
+.document-upload-status-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 
@@ -74,41 +86,39 @@
 }
 
 
-/* ============================================================
-   Upload Spinner
-   ============================================================ */
+.document-upload-progress {
+    --progress: 0%;
 
-.document-upload-spinner {
-    width: 14px;
-    height: 14px;
-
-    flex: 0 0 14px;
-
+    width: 20px;
+    height: 20px;
+    flex: 0 0 20px;
     display: inline-block;
-
-    border:
-        2px solid
-        #d0d0d0;
-
-    border-top-color:
-        var(--text-primary);
-
     border-radius: 50%;
-
-    animation:
-        document-upload-spin
-        0.7s
-        linear
-        infinite;
+    background: conic-gradient(
+        var(--button-primary) var(--progress),
+        #d0d0d0 var(--progress)
+    );
+    position: relative;
 }
 
+.document-upload-progress::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: var(--bg-primary);
+}
+
+.document-upload-progress.indeterminate {
+    background: conic-gradient(
+        transparent 0 25%,
+        var(--button-primary) 25% 75%,
+        transparent 75% 100%
+    );
+    animation: document-upload-spin 0.8s linear infinite;
+}
 
 @keyframes document-upload-spin {
-
-    from {
-        transform: rotate(0deg);
-    }
-
     to {
         transform: rotate(360deg);
     }

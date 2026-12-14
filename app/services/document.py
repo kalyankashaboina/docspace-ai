@@ -9,12 +9,14 @@ from app.exceptions.chat_app_exceptions import (
     DocumentArchived,
     DocumentDuplicate,
     DocumentEmpty,
+    DocumentNameInvalid,
     DocumentNotFound,
     DocumentUnsupported,
 )
 from app.models.document import Document, DocumentSourceType, DocumentStatus
 from app.models.ingestion_job import IngestionJobType
 from app.models.user import User
+from app.rag.chroma import get_vector_store
 from app.rag.loaders.detector import detect_source_type
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
@@ -22,7 +24,6 @@ from app.storage.document_files import (
     delete_document_file,
     store_document_file,
 )
-from app.rag.chroma import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -46,18 +47,20 @@ class DocumentService:
         file: UploadFile,
         name: str | None = None,
     ) -> Document:
+        document_name = name.strip() if name is not None else None
+        if name is not None and not document_name:
+            raise DocumentNameInvalid()
+
         file_data, filename, mime_type = await self.validate_uploaded_file(file)
         content_hash = self.calculate_content_hash(file_data)
 
-        res = await self.check_duplicate(
+        await self.check_duplicate(
             db,
             user_id=current_user.id,
             content_hash=content_hash,
         )
 
-        document_name = name.strip() if name is not None else filename
-        if not document_name:
-            raise ValueError("Document name cannot be empty.")
+        document_name = document_name or filename
 
         document = await self.document_repo.create(
             db=db,
@@ -119,7 +122,7 @@ class DocumentService:
 
         document_name = name.strip()
         if not document_name:
-            raise ValueError("Document name cannot be empty.")
+            raise DocumentNameInvalid()
 
         await self.document_repo.update(
             db=db,

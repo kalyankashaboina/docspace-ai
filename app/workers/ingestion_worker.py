@@ -1,8 +1,8 @@
-
 from __future__ import annotations
 
 import asyncio
 import logging
+import traceback
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -43,11 +43,6 @@ class IngestionWorker:
         self.pipeline = pipeline
         self.stale_after_seconds = stale_after_seconds
 
-        logger.info(
-            "Ingestion worker initialized: stale_after_seconds=%s",
-            stale_after_seconds,
-        )
-
     async def run_forever(self, poll_interval: float = 2.0) -> None:
         """Poll for ingestion jobs until the worker is stopped."""
 
@@ -72,9 +67,8 @@ class IngestionWorker:
                 await asyncio.sleep(poll_interval)
 
     async def process_next_job(self) -> bool:
-        """Process one ingestion job; return False when none is available."""
+        """Claim and process one ingestion job."""
 
-        # Recover stale jobs and claim the next eligible job.
         async with self.session_factory() as session:
             await self.ingestion_job_repository.recover_stale_processing_jobs(
                 session,
@@ -94,13 +88,17 @@ class IngestionWorker:
             await session.commit()
 
         logger.info(
-            "Worker claimed job: job_id=%s, document_id=%s",
+            "Worker claimed job: job_id=%s document_id=%s version=%s",
             job_id,
             document_id,
+            document_version,
         )
 
+        current_stage = IngestionStage.LOADING
+        current_batch = 0
+
         try:
-            # Load document details in a short-lived database session.
+            # Fetch document details in a short-lived session.
             async with self.session_factory() as session:
                 document = (
                     await self.document_repository.get_by_id_without_user(
@@ -137,12 +135,9 @@ class IngestionWorker:
                 )
                 return True
 
-            # Resolve the relative path inside the uploads directory.
             file_path = resolve_document_file_path(
                 document_data["file_path"]
             )
-            filename = document_data["filename"]
-            mime_type = document_data["mime_type"]
 
             if not file_path.is_file():
                 raise FileNotFoundError(
@@ -155,40 +150,41 @@ class IngestionWorker:
                 "user_id": document_data["user_id"],
             }
 
-            # Set the initial stage in a short transaction.
-            async with self.session_factory() as session:
-                job = await self.ingestion_job_repository.get_by_id(
-                    session,
-                    job_id=job_id,
-                )
-
-                if job is None:
-                    raise RuntimeError(
-                        f"Ingestion job {job_id} no longer exists."
-                    )
-
-                if job.status != IngestionJobStatus.PROCESSING:
-                    logger.warning(
-                        "Job is no longer processing: job_id=%s, status=%s",
-                        job_id,
-                        job.status,
-                    )
-                    return True
-
-                await self.ingestion_job_repository.update_stage(
-                    session,
-                    job=job,
-                    stage=IngestionStage.LOADING,
-                )
-                job.updated_at = datetime.now(timezone.utc)
-                await session.commit()
+            # Persist the initial stage.
+            await self._save_stage(
+                job_id=job_id,
+                stage=IngestionStage.LOADING,
+            )
 
             logger.info(
-                "Starting ingestion: job_id=%s, document_id=%s, version=%s",
+                "Starting ingestion: job_id=%s document_id=%s version=%s",
                 job_id,
                 document_id,
                 document_version,
             )
+
+            async def save_stage(
+                stage: IngestionStage,
+                batch_number: int,
+            ) -> None:
+                """Persist the operation currently being executed."""
+
+                nonlocal current_stage, current_batch
+
+                current_stage = stage
+                current_batch = batch_number
+
+                await self._save_stage(
+                    job_id=job_id,
+                    stage=stage,
+                )
+
+                logger.info(
+                    "Ingestion stage started: job_id=%s stage=%s batch=%s",
+                    job_id,
+                    stage.value,
+                    batch_number,
+                )
 
             async def save_progress(
                 total_pages: int | None,
@@ -197,7 +193,12 @@ class IngestionWorker:
                 total_chunks: int | None,
                 indexed_chunks: int,
             ) -> None:
-                """Persist ingestion progress in a separate session."""
+                """Persist progress after a successfully indexed batch."""
+
+                batch_size = self.pipeline.batch_size
+                batch_number = (
+                    processed_chunks + batch_size - 1
+                ) // batch_size
 
                 async with self.session_factory() as progress_session:
                     progress_job = (
@@ -229,31 +230,35 @@ class IngestionWorker:
                         processed_pages=processed_pages,
                     )
 
+                    progress_job.last_completed_batch = batch_number
                     progress_job.updated_at = datetime.now(timezone.utc)
+
+                    # Commit counters and checkpoint atomically.
                     await progress_session.commit()
 
-                logger.debug(
-                    "Ingestion progress: job_id=%s, pages=%s/%s, "
-                    "chunks=%s/%s, indexed=%s",
+                logger.info(
+                    "Ingestion progress saved: job_id=%s batch=%s "
+                    "processed_chunks=%s indexed_chunks=%s "
+                    "processed_pages=%s total_pages=%s total_chunks=%s",
                     job_id,
+                    batch_number,
+                    processed_chunks,
+                    indexed_chunks,
                     processed_pages,
                     total_pages,
-                    processed_chunks,
                     total_chunks,
-                    indexed_chunks,
                 )
-
-            logger.info("Calling ingestion pipeline: job_id=%s", job_id)
 
             indexed_chunks = await self.pipeline.run(
                 file_path,
-                filename=filename,
-                mime_type=mime_type,
+                filename=document_data["filename"],
+                mime_type=document_data["mime_type"],
                 metadata=metadata,
                 progress_callback=save_progress,
+                stage_callback=save_stage,
             )
 
-            # Mark the job completed in a new transaction.
+            # Mark completion in a short-lived transaction.
             async with self.session_factory() as session:
                 job = await self.ingestion_job_repository.get_by_id(
                     session,
@@ -276,36 +281,62 @@ class IngestionWorker:
                     job=job,
                     indexed_chunks=indexed_chunks,
                 )
+
                 await session.commit()
 
             logger.info(
-                "Ingestion completed: job_id=%s, indexed_chunks=%s",
+                "Ingestion completed: job_id=%s document_id=%s "
+                "indexed_chunks=%s",
                 job_id,
+                document_id,
                 indexed_chunks,
             )
 
         except asyncio.CancelledError:
             logger.warning(
-                "Ingestion worker cancelled while processing job_id=%s",
+                "Ingestion worker cancelled: job_id=%s stage=%s batch=%s",
                 job_id,
+                current_stage.value,
+                current_batch,
             )
             raise
 
         except Exception as error:
+            # Capture the complete traceback before leaving the exception.
+            traceback_text = traceback.format_exc()
+
+            error_message = (
+                f"Ingestion failed.\n"
+                f"Job ID: {job_id}\n"
+                f"Document ID: {document_id}\n"
+                f"Document version: {document_version}\n"
+                f"Stage: {current_stage.value}\n"
+                f"Batch: {current_batch}\n"
+                f"Exception type: {type(error).__name__}\n"
+                f"Error: {error}\n\n"
+                f"Traceback:\n{traceback_text}"
+            )
+
             logger.exception(
-                "Ingestion failed: job_id=%s, document_id=%s",
+                "Ingestion failed: job_id=%s document_id=%s "
+                "version=%s stage=%s batch=%s exception_type=%s",
                 job_id,
                 document_id,
+                document_version,
+                current_stage.value,
+                current_batch,
+                type(error).__name__,
             )
 
             try:
                 await self._mark_failed(
                     job_id=job_id,
-                    error_message=str(error),
+                    error_message=error_message,
+                    stage=current_stage,
                 )
             except Exception:
                 logger.exception(
-                    "Could not mark ingestion job as failed: job_id=%s",
+                    "Could not persist ingestion failure: job_id=%s",
                     job_id,
                 )
 
@@ -313,13 +344,46 @@ class IngestionWorker:
 
         return True
 
+    async def _save_stage(
+        self,
+        *,
+        job_id: UUID,
+        stage: IngestionStage,
+    ) -> None:
+        """Persist the current stage."""
+
+        async with self.session_factory() as session:
+            job = await self.ingestion_job_repository.get_by_id(
+                session,
+                job_id=job_id,
+            )
+
+            if job is None:
+                raise RuntimeError(
+                    f"Ingestion job {job_id} no longer exists."
+                )
+
+            if job.status != IngestionJobStatus.PROCESSING:
+                raise RuntimeError(
+                    f"Ingestion job {job_id} is no longer processing."
+                )
+
+            await self.ingestion_job_repository.update_stage(
+                session,
+                job=job,
+                stage=stage,
+            )
+
+            job.updated_at = datetime.now(timezone.utc)
+            await session.commit()
+
     async def _mark_skipped(
         self,
         *,
         job_id: UUID,
         reason: str,
     ) -> None:
-        """Mark an invalid or outdated ingestion job as skipped."""
+        """Mark an invalid or outdated job as skipped."""
 
         async with self.session_factory() as session:
             job = await self.ingestion_job_repository.get_by_id(
@@ -337,7 +401,7 @@ class IngestionWorker:
             if job.status != IngestionJobStatus.PROCESSING:
                 logger.warning(
                     "Cannot skip job outside PROCESSING status: "
-                    "job_id=%s, status=%s",
+                    "job_id=%s status=%s",
                     job_id,
                     job.status,
                 )
@@ -352,7 +416,7 @@ class IngestionWorker:
             await session.commit()
 
         logger.info(
-            "Ingestion job skipped: job_id=%s, reason=%s",
+            "Ingestion job skipped: job_id=%s reason=%s",
             job_id,
             reason,
         )
@@ -362,8 +426,9 @@ class IngestionWorker:
         *,
         job_id: UUID,
         error_message: str,
+        stage: IngestionStage,
     ) -> None:
-        """Mark a job as failed if it is still processing."""
+        """Persist failure details without resetting saved progress."""
 
         async with self.session_factory() as session:
             job = await self.ingestion_job_repository.get_by_id(
@@ -381,11 +446,16 @@ class IngestionWorker:
             if job.status != IngestionJobStatus.PROCESSING:
                 logger.warning(
                     "Job is no longer processing; not marking it failed: "
-                    "job_id=%s, status=%s",
+                    "job_id=%s status=%s",
                     job_id,
                     job.status,
                 )
                 return
+
+            # Preserve the actual stage that failed.
+            job.stage = stage
+            job.error_message = error_message
+            job.updated_at = datetime.now(timezone.utc)
 
             await self.ingestion_job_repository.mark_failed(
                 session,
@@ -393,7 +463,12 @@ class IngestionWorker:
                 error_message=error_message,
             )
 
-            job.updated_at = datetime.now(timezone.utc)
+            # Keep the last successful batch and progress counters.
             await session.commit()
 
-        logger.error("Ingestion job marked failed: job_id=%s", job_id)
+        logger.error(
+            "Ingestion job marked failed: job_id=%s stage=%s",
+            job_id,
+            stage.value,
+        )
+

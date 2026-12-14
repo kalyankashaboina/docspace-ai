@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { API_BASE_URL, api } from "./api.js";
 import { setCurrentUser } from "./state.js";
 
 export async function initializeAuth() {
@@ -14,7 +14,7 @@ export async function initializeAuth() {
 }
 
 export function redirectToGoogleLogin() {
-    window.location.href = "http://localhost:8000/auth/google";
+    window.location.href = `${API_BASE_URL}/auth/google`;
 }
 
 export async function logout() {

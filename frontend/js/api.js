@@ -1,4 +1,39 @@
-const API_BASE_URL = "http://localhost:8000";
+export const API_BASE_URL = "http://localhost:8000";
+
+function getErrorMessage(error, fallback) {
+    if (typeof error?.message === "string" && error.message) {
+        return error.message;
+    }
+
+    if (typeof error?.detail === "string" && error.detail) {
+        return error.detail;
+    }
+
+    if (Array.isArray(error?.detail)) {
+        return error.detail
+            .map((item) => item.msg)
+            .filter(Boolean)
+            .join("; ") || fallback;
+    }
+
+    return fallback;
+}
+
+async function responseError(response, fallback) {
+    let payload;
+
+    try {
+        payload = await response.json();
+    } catch {
+        payload = null;
+    }
+
+    const error = new Error(
+        getErrorMessage(payload, fallback),
+    );
+    error.status = response.status;
+    return error;
+}
 
 
 // ============================================================
@@ -9,6 +44,10 @@ async function request(
     path,
     options = {},
 ) {
+    const headers = {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...(options.headers || {}),
+    };
 
     const response = await fetch(
         `${API_BASE_URL}${path}`,
@@ -17,35 +56,15 @@ async function request(
 
             ...options,
 
-            headers: {
-                "Content-Type": "application/json",
-
-                ...(options.headers || {}),
-            },
+            headers,
         },
     );
 
 
     if (!response.ok) {
-
-        let error;
-
-        try {
-
-            error = await response.json();
-
-        } catch {
-
-            error = {
-                message: "Request failed",
-            };
-        }
-
-
-        throw new Error(
-            error.message ||
-            error.detail ||
-            "Request failed",
+        throw await responseError(
+            response,
+            "Request failed.",
         );
     }
 
@@ -61,77 +80,66 @@ async function request(
 async function uploadDocumentRequest(
     file,
     name = null,
+    onProgress = () => {},
 ) {
-
     const formData =
         new FormData();
-
 
     formData.append(
         "file",
         file,
     );
 
-
     if (name) {
-
         formData.append(
             "name",
             name,
         );
     }
 
+    return new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", `${API_BASE_URL}/documents/`);
+        request.withCredentials = true;
 
-    /*
-     * IMPORTANT:
-     *
-     * Do not set Content-Type manually here.
-     *
-     * The browser automatically creates:
-     *
-     * multipart/form-data;
-     * boundary=...
-     *
-     * when FormData is used.
-     */
-    const response = await fetch(
-        `${API_BASE_URL}/documents/`,
-        {
-            method: "POST",
+        request.upload.addEventListener("progress", (event) => {
+            if (event.lengthComputable) {
+                onProgress(Math.round((event.loaded / event.total) * 100));
+            }
+        });
 
-            credentials: "include",
+        request.addEventListener("load", () => {
+            let payload;
 
-            body: formData,
-        },
-    );
+            try {
+                payload = JSON.parse(request.responseText);
+            } catch {
+                reject(new Error("The server returned an invalid upload response."));
+                return;
+            }
 
+            if (request.status < 200 || request.status >= 300) {
+                const error = new Error(
+                    getErrorMessage(payload, "Document upload failed."),
+                );
+                error.status = request.status;
+                reject(error);
+                return;
+            }
 
-    if (!response.ok) {
+            resolve(payload);
+        });
 
-        let error;
+        request.addEventListener("error", () => {
+            reject(new Error("Document upload failed due to a network error."));
+        });
 
-        try {
+        request.addEventListener("abort", () => {
+            reject(new Error("Document upload was cancelled."));
+        });
 
-            error = await response.json();
-
-        } catch {
-
-            error = {
-                message:
-                    "Document upload failed.",
-            };
-        }
-
-
-        throw new Error(
-            error.message ||
-            error.detail ||
-            "Document upload failed.",
-        );
-    }
-
-
-    return response.json();
+        request.send(formData);
+    });
 }
 
 
@@ -198,7 +206,7 @@ export const api = {
     ) {
 
         return request(
-            `/conversations/${conversationId}`,
+            `/conversations/${encodeURIComponent(conversationId)}`,
         );
     },
 
@@ -207,7 +215,7 @@ export const api = {
     ) {
 
         return request(
-            `/conversations/${conversationId}/messages/`,
+            `/conversations/${encodeURIComponent(conversationId)}/messages/`,
         );
     },
 
@@ -216,7 +224,7 @@ export const api = {
     ) {
 
         return request(
-            `/conversations/${conversationId}`,
+            `/conversations/${encodeURIComponent(conversationId)}`,
             {
                 method: "DELETE",
             },
@@ -234,7 +242,7 @@ export const api = {
     ) {
 
         return fetch(
-            `${API_BASE_URL}/conversations/${conversationId}/messages/stream`,
+            `${API_BASE_URL}/conversations/${encodeURIComponent(conversationId)}/messages/stream`,
             {
                 method: "POST",
 
@@ -263,11 +271,13 @@ export const api = {
     uploadDocument(
         file,
         name = null,
+        onProgress,
     ) {
 
         return uploadDocumentRequest(
             file,
             name,
+            onProgress,
         );
     },
 
@@ -285,7 +295,7 @@ export const api = {
     ) {
 
         return request(
-            `/documents/${documentId}`,
+            `/documents/${encodeURIComponent(documentId)}`,
         );
     },
 
@@ -296,7 +306,7 @@ export const api = {
     ) {
 
         return request(
-            `/documents/${documentId}`,
+            `/documents/${encodeURIComponent(documentId)}`,
             {
                 method: "PATCH",
 
@@ -324,7 +334,7 @@ export const api = {
 
 
         return fetch(
-            `${API_BASE_URL}/documents/${documentId}/file`,
+            `${API_BASE_URL}/documents/${encodeURIComponent(documentId)}/file`,
             {
                 method: "PUT",
 
@@ -337,26 +347,8 @@ export const api = {
                 async (response) => {
 
                     if (!response.ok) {
-
-                        let error;
-
-                        try {
-
-                            error =
-                                await response.json();
-
-                        } catch {
-
-                            error = {
-                                message:
-                                    "Document file update failed.",
-                            };
-                        }
-
-
-                        throw new Error(
-                            error.message ||
-                            error.detail ||
+                        throw await responseError(
+                            response,
                             "Document file update failed.",
                         );
                     }
@@ -373,7 +365,7 @@ export const api = {
     ) {
 
         return request(
-            `/documents/${documentId}/archive`,
+            `/documents/${encodeURIComponent(documentId)}/archive`,
             {
                 method: "POST",
             },
@@ -386,7 +378,7 @@ export const api = {
     ) {
 
         return request(
-            `/documents/${documentId}`,
+            `/documents/${encodeURIComponent(documentId)}`,
             {
                 method: "DELETE",
             },

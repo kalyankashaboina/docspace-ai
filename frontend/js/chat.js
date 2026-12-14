@@ -1,8 +1,9 @@
 import {
     getState,
     addMessage,
+    setConversations,
     setStreaming,
-    setCurrentConversation
+    setCurrentConversation,
 } from "./state.js";
 
 import {
@@ -15,6 +16,7 @@ import {
 
 import {
     loadConversations,
+    renderConversationList,
 } from "./conversations.js";
 
 import {
@@ -52,6 +54,9 @@ export async function sendMessage(
     }
 
     setStreaming(true);
+    renderConversationList(state.conversations);
+    document.getElementById("new-chat-button").disabled = true;
+    document.getElementById("send-button").disabled = true;
 
     try {
 
@@ -75,13 +80,36 @@ export async function sendMessage(
                 );
 
 
-            conversationId =
-                response.data.id;
+            if (!response?.data?.id) {
+                throw new Error(
+                    "The server returned an invalid conversation response.",
+                );
+            }
+
+            conversationId = response.data.id;
 
 
             setCurrentConversation(
                 conversationId,
             );
+
+            const createdConversation = response.data;
+            setConversations([
+                createdConversation,
+                ...state.conversations.filter(
+                    (conversation) => conversation.id !== conversationId,
+                ),
+            ]);
+
+            const title =
+                createdConversation.title ||
+                content.slice(0, 50);
+
+            document.getElementById(
+                "conversation-title",
+            ).textContent = title;
+
+            await loadConversations();
         }
 
 
@@ -124,6 +152,7 @@ export async function sendMessage(
             userMessage,
         );
 
+        container.querySelector(".empty-state")?.remove();
 
         container.appendChild(
             createMessageElement(
@@ -200,6 +229,7 @@ export async function sendMessage(
 
 
         if (container) {
+            container.querySelector(".empty-state")?.remove();
 
             const errorMessage = {
 
@@ -231,5 +261,8 @@ export async function sendMessage(
     } finally {
 
         setStreaming(false);
+        renderConversationList(getState().conversations);
+        document.getElementById("new-chat-button").disabled = false;
+        document.getElementById("send-button").disabled = false;
     }
 }

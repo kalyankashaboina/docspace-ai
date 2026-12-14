@@ -29,7 +29,10 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.6",
     "unstructured>=0.27.35",
     "uvicorn[standard]>=0.54.0",
-      "pytest>=9.1.1",
+    "pytest>=9.1.1",
+    "ipykernel>=7.4.0",
+    "ipywidgets>=8.1.9",
+    "pandas>=3.1.0",
 ]
 
 [dependency-groups]

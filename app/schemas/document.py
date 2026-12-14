@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.document import DocumentSourceType, DocumentStatus
 
@@ -11,6 +11,11 @@ class DocumentUpdate(BaseModel):
         min_length=1,
         max_length=255,
     )
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def strip_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class DocumentResponse(BaseModel):

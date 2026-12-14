@@ -2,6 +2,8 @@ import {
     updateAssistantMessage as renderAssistantMessage,
 } from "./messages.js";
 
+import { api } from "./api.js";
+
 
 // ============================================================
 // STREAM MESSAGE
@@ -11,59 +13,10 @@ export async function streamMessage(
     conversationId,
     content,
 ) {
-    const response =
-        await fetch(
-            `http://localhost:8000/conversations/${conversationId}/messages/stream`,
-            {
-                method: "POST",
-
-                credentials: "include",
-
-                headers: {
-                    "Content-Type": "application/json",
-                    "Accept": "text/event-stream",
-                },
-
-                body: JSON.stringify({
-                    content,
-                }),
-            },
-        );
-
-// debugger
-    console.log(
-        "========== STREAM RESPONSE ==========",
+    const response = await api.streamMessage(
+        conversationId,
+        content,
     );
-console.log(
-        "Response Object:",
-        response,
-    );
-    console.log(
-        "Status:",
-        response.status,
-    );
-
-    console.log(
-        "Status Text:",
-        response.statusText,
-    );
-
-    console.log(
-        "Headers:",
-        Object.fromEntries(
-            response.headers.entries(),
-        ),
-    );
-
-    console.log(
-        "Body:",
-        response.body,
-    );
-
-    console.log(
-        "======================================",
-    );
-
 
     // ========================================================
     // HTTP ERROR
@@ -71,25 +24,26 @@ console.log(
 
     if (!response.ok) {
 
-        let message =
-            "Message request failed.";
-
+        let payload;
 
         try {
-
-            const error =
-                await response.json();
-
-            message =
-                error.message ||
-                message;
-
+            payload = await response.json();
         } catch {
-            // Keep default message.
+            payload = null;
         }
 
+        const message =
+            payload?.message ||
+            payload?.detail ||
+            "Message request failed.";
 
-        throw new Error(message);
+        const error = new Error(
+            typeof message === "string"
+                ? message
+                : "Message request failed.",
+        );
+        error.status = response.status;
+        throw error;
     }
 
 
@@ -145,6 +99,7 @@ console.log(
             );
         }
 
+        container.querySelector(".empty-state")?.remove();
 
         const wrapper =
             document.createElement(
@@ -223,12 +178,6 @@ console.log(
 
     function handleEvent(event) {
 
-        console.log(
-            "STREAM EVENT:",
-            event,
-        );
-
-
         switch (event.type) {
 
             // ------------------------------------------------
@@ -273,12 +222,6 @@ console.log(
             // ------------------------------------------------
 
             case "citation":
-
-                console.log(
-                    "STREAM CITATION:",
-                    event,
-                );
-
 
                 break;
 
@@ -329,10 +272,7 @@ console.log(
 
             default:
 
-                console.warn(
-                    "Unknown stream event:",
-                    event,
-                );
+                console.warn("Unknown stream event:", event);
         }
     }
 
@@ -344,17 +284,6 @@ console.log(
     function processSSEBlock(
         block,
     ) {
-        console.log(
-            "========== RAW SSE BLOCK ==========",
-        );
-
-        console.log(
-            block,
-        );
-
-        console.log(
-            "====================================",
-        );
         const lines =
             block.split("\n");
 
@@ -410,21 +339,6 @@ console.log(
             } = await reader.read();
 
 
-            console.log(
-                "========== STREAM CHUNK ==========",
-            );
-
-            console.log(
-                "Done:",
-                done,
-            );
-
-            console.log(
-                "Raw Uint8Array:",
-                value,
-            );
-
-
             if (value) {
                 const decodedChunk =
                     decoder.decode(
@@ -434,17 +348,8 @@ console.log(
                         },
                     );
 
-                console.log(
-                    "Decoded chunk:",
-                    decodedChunk,
-                );
-
                 buffer += decodedChunk;
             }
-
-            console.log(
-                "==================================",
-            );
 
 
             if (done) {

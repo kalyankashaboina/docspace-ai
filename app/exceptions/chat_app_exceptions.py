@@ -99,6 +99,11 @@ class DocumentEmpty(AppException):
     detail = "Uploaded file is empty"
 
 
+class DocumentNameInvalid(AppException):
+    status_code = 400
+    detail = "Document name cannot be empty"
+
+
 class DocumentUnsupported(AppException):
     status_code = 415
     detail = "Uploaded file type is not supported"

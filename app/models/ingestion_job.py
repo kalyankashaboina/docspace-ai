@@ -43,6 +43,7 @@ class IngestionStage(str, Enum):
     INDEXING = "indexing"
     COMPLETED = "completed"
     FAILED = "failed"
+    SKIPPED = "skipped"
 
 
 class IngestionJob(Base):
@@ -74,7 +75,6 @@ class IngestionJob(Base):
         index=True,
     )
 
-    # Document version this job is processing.
     document_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -102,6 +102,14 @@ class IngestionJob(Base):
         server_default=IngestionStage.QUEUED.value,
     )
 
+    # Batch checkpoint.
+    last_completed_batch: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
     # Chunk progress.
     processed_chunks: Mapped[int] = mapped_column(
         Integer,
@@ -117,7 +125,7 @@ class IngestionJob(Base):
         server_default="0",
     )
 
-    # Page progress, especially useful for large PDFs.
+    # Page progress.
     total_pages: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
@@ -138,6 +146,7 @@ class IngestionJob(Base):
         server_default="0",
     )
 
+    # Stores readable error details and, if desired, the full traceback.
     error_message: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
@@ -170,3 +179,4 @@ class IngestionJob(Base):
         "Document",
         back_populates="ingestion_jobs",
     )
+

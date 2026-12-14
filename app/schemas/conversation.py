@@ -1,12 +1,19 @@
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.message import MessageResponse
 
 
 class ConversationCreate(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=255)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def strip_title(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class ConversationListResponse(BaseModel):

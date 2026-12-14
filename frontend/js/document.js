@@ -14,7 +14,11 @@ const uploadState = {
     completedFiles: 0,
 
     failedFiles: 0,
+
+    errors: [],
 };
+
+let statusTimeoutId = null;
 
 
 // ============================================================
@@ -175,6 +179,8 @@ async function uploadFiles(
 
     uploadState.failedFiles = 0;
 
+    uploadState.errors = [];
+
 
     setUploadLoading(true);
 
@@ -207,13 +213,14 @@ async function uploadFiles(
                 );
 
 
-                showUploadProgress(
-                    file.name,
-                );
+                showUploadProgress(file.name);
 
 
                 await uploadSingleFile(
                     file,
+                    (progress) => {
+                        showUploadProgress(file.name, progress);
+                    },
                 );
 
 
@@ -222,6 +229,9 @@ async function uploadFiles(
             } catch (error) {
 
                 uploadState.failedFiles += 1;
+                uploadState.errors.push(
+                    `${file.name}: ${error.message || "Upload failed."}`,
+                );
 
 
                 console.error(
@@ -249,6 +259,7 @@ async function uploadFiles(
 
 async function uploadSingleFile(
     file,
+    onProgress,
 ) {
 
     /*
@@ -274,6 +285,8 @@ async function uploadSingleFile(
     const response =
         await api.uploadDocument(
             file,
+            null,
+            onProgress,
         );
 
 
@@ -335,68 +348,11 @@ function setUploadLoading(
             "document-upload-loading",
         );
 
-        showSpinner();
-
     } else {
 
         elements.attachButton.classList.remove(
             "document-upload-loading",
         );
-
-        hideSpinner();
-    }
-}
-
-
-// ============================================================
-// SPINNER
-// ============================================================
-
-function showSpinner() {
-
-    if (
-        elements.attachButton.querySelector(
-            ".document-upload-spinner",
-        )
-    ) {
-
-        return;
-    }
-
-
-    const spinner =
-        document.createElement(
-            "span",
-        );
-
-
-    spinner.className =
-        "document-upload-spinner";
-
-
-    spinner.setAttribute(
-        "aria-hidden",
-        "true",
-    );
-
-
-    elements.attachButton.prepend(
-        spinner,
-    );
-}
-
-
-function hideSpinner() {
-
-    const spinner =
-        elements.attachButton.querySelector(
-            ".document-upload-spinner",
-        );
-
-
-    if (spinner) {
-
-        spinner.remove();
     }
 }
 
@@ -407,6 +363,7 @@ function hideSpinner() {
 
 function showUploadProgress(
     filename,
+    progress = null,
 ) {
 
     const currentNumber =
@@ -417,6 +374,8 @@ function showUploadProgress(
 
     setUploadStatus(
         `Uploading ${currentNumber} of ${uploadState.totalFiles}: ${filename}`,
+        "loading",
+        progress,
     );
 }
 
@@ -452,14 +411,14 @@ function handleUploadComplete() {
     ) {
 
         setUploadStatus(
-            `${completedFiles} of ${totalFiles} documents uploaded. ${failedFiles} failed.`,
+            `${completedFiles} of ${totalFiles} documents uploaded. ${uploadState.errors.join(" ")}`,
             "warning",
         );
 
     } else {
 
         setUploadStatus(
-            "Document upload failed.",
+            uploadState.errors.join(" ") || "Document upload failed.",
             "error",
         );
     }
@@ -495,6 +454,7 @@ function showUploadError(
 function setUploadStatus(
     message,
     type = "loading",
+    progress = null,
 ) {
 
     const status =
@@ -507,8 +467,36 @@ function setUploadStatus(
     }
 
 
-    status.textContent =
-        message;
+    if (statusTimeoutId !== null) {
+        window.clearTimeout(statusTimeoutId);
+        statusTimeoutId = null;
+    }
+
+    status.replaceChildren();
+
+    if (type === "loading") {
+        const indicator = document.createElement("span");
+        indicator.className = "document-upload-progress";
+        indicator.setAttribute("role", "progressbar");
+        indicator.setAttribute("aria-label", "Upload progress");
+
+        if (progress === null) {
+            indicator.classList.add("indeterminate");
+            indicator.setAttribute("aria-valuetext", "Upload in progress");
+        } else {
+            indicator.style.setProperty("--progress", `${progress}%`);
+            indicator.setAttribute("aria-valuemin", "0");
+            indicator.setAttribute("aria-valuemax", "100");
+            indicator.setAttribute("aria-valuenow", String(progress));
+        }
+
+        const label = document.createElement("span");
+        label.className = "document-upload-status-label";
+        label.textContent = message;
+        status.append(indicator, label);
+    } else {
+        status.textContent = message;
+    }
 
 
     status.classList.remove(
@@ -532,7 +520,7 @@ function setUploadStatus(
 
 function hideStatusAfterDelay() {
 
-    window.setTimeout(
+    statusTimeoutId = window.setTimeout(
         () => {
 
             if (
@@ -546,6 +534,7 @@ function hideStatusAfterDelay() {
             elements.uploadStatus.classList.add(
                 "hidden",
             );
+            statusTimeoutId = null;
         },
         3000,
     );

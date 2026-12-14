@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+import fitz
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 
@@ -8,7 +9,8 @@ from app.config.constants import UPLOADS_DIR
 from app.rag.loaders.base import BaseLoader
 from app.utils.logger import get_logger
 
-logger=get_logger(__name__)
+logger = get_logger(__name__)
+
 
 class PDFLoader(BaseLoader):
     def load(
@@ -30,9 +32,7 @@ class PDFLoader(BaseLoader):
                 source_metadata,
             )
 
-        result = documents
-
-        return result
+        return documents
 
     def lazy_load(
         self,
@@ -50,10 +50,17 @@ class PDFLoader(BaseLoader):
                 document,
                 source_metadata,
             )
+            yield document
 
-            result = document
+    def get_total_pages(
+        self,
+        source: str | Path,
+    ) -> int:
+        """Return the total number of pages without extracting page text."""
+        path = self._validate_source(source)
 
-            yield result
+        with fitz.open(path) as pdf:
+            return pdf.page_count
 
     @staticmethod
     def _validate_source(
@@ -76,9 +83,7 @@ class PDFLoader(BaseLoader):
                 f"Expected PDF file, got: {path.suffix}",
             )
 
-        result = path
-
-        return result
+        return path
 
     @staticmethod
     def _add_document_metadata(
@@ -112,23 +117,32 @@ class PDFLoader(BaseLoader):
         document.metadata = merged_metadata
 
 
-
 def test_load() -> None:
     """Test PDFLoader.load() independently."""
     pdf_path = UPLOADS_DIR / "sample.pdf"
 
-    logger.info("Testing PDFLoader.load(): %s", pdf_path.resolve())
+    logger.info(
+        "Testing PDFLoader.load(): %s",
+        pdf_path.resolve(),
+    )
 
     loader = PDFLoader()
+
     documents = loader.load(
         pdf_path,
         metadata={"test_run": True},
     )
 
-    logger.info("load() loaded %d document(s).", len(documents))
+    logger.info(
+        "load() loaded %d document(s).",
+        len(documents),
+    )
 
     if documents:
-        logger.info("First document metadata: %s", documents[0].metadata)
+        logger.info(
+            "First document metadata: %s",
+            documents[0].metadata,
+        )
         logger.info(
             "Content preview: %s",
             documents[0].page_content[:200],
@@ -139,9 +153,13 @@ def test_lazy_load() -> None:
     """Test PDFLoader.lazy_load() independently."""
     pdf_path = UPLOADS_DIR / "sample.pdf"
 
-    logger.info("Testing PDFLoader.lazy_load(): %s", pdf_path.resolve())
+    logger.info(
+        "Testing PDFLoader.lazy_load(): %s",
+        pdf_path.resolve(),
+    )
 
     loader = PDFLoader()
+
     documents = loader.lazy_load(
         pdf_path,
         metadata={"test_run": True},
@@ -154,13 +172,32 @@ def test_lazy_load() -> None:
         return
 
     logger.info("lazy_load() successfully yielded a document.")
-    logger.info("First document metadata: %s", first_document.metadata)
+    logger.info(
+        "First document metadata: %s",
+        first_document.metadata,
+    )
     logger.info(
         "Content preview: %s",
         first_document.page_content[:200],
     )
 
 
+def test_get_total_pages() -> None:
+    """Test PDFLoader.get_total_pages() independently."""
+    pdf_path = UPLOADS_DIR / "sample.pdf"
+
+    logger.info(
+        "Testing PDFLoader.get_total_pages(): %s",
+        pdf_path.resolve(),
+    )
+
+    loader = PDFLoader()
+    total_pages = loader.get_total_pages(pdf_path)
+
+    logger.info("Total PDF pages: %d", total_pages)
+
+
 if __name__ == "__main__":
+    test_get_total_pages()
     test_load()
     test_lazy_load()

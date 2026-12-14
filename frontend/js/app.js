@@ -74,6 +74,11 @@ const elements = {
             "logout-button",
         ),
 
+    mobileMenuButton:
+        document.getElementById(
+            "mobile-menu-button",
+        ),
+
 
     userName:
         document.getElementById(
@@ -250,6 +255,20 @@ function registerApplicationEvents() {
         "click",
         startNewConversation,
     );
+
+    elements.mobileMenuButton.addEventListener("click", () => {
+        const sidebar = document.getElementById("sidebar");
+        const isOpen = sidebar.classList.toggle("open");
+
+        elements.mobileMenuButton.setAttribute(
+            "aria-expanded",
+            String(isOpen),
+        );
+        elements.mobileMenuButton.setAttribute(
+            "aria-label",
+            isOpen ? "Close conversations" : "Open conversations",
+        );
+    });
 }
 
 
