@@ -5,13 +5,14 @@ import pymupdf
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_core.documents import Document
 
-from app.config.constants import UPLOADS_DIR
 from app.rag.exceptions import (
     RAGError,
     RAGFileLoadError,
     RAGUnsupportedSourceError,
 )
 from app.rag.ingestion.loaders.base import BaseLoader
+from app.storage.base import StorageName
+from app.storage.factory import get_storage
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -130,7 +131,7 @@ class PDFLoader(BaseLoader):
 
 def test_load() -> None:
     """Test PDFLoader.load() independently."""
-    pdf_path = UPLOADS_DIR / "sample.pdf"
+    pdf_path = get_storage(StorageName.UPLOADS).get_by_id("sample.pdf")
 
     logger.info(
         "Testing PDFLoader.load(): %s",
@@ -162,7 +163,7 @@ def test_load() -> None:
 
 def test_lazy_load() -> None:
     """Test PDFLoader.lazy_load() independently."""
-    pdf_path = UPLOADS_DIR / "sample.pdf"
+    pdf_path = get_storage(StorageName.UPLOADS).get_by_id("sample.pdf")
 
     logger.info(
         "Testing PDFLoader.lazy_load(): %s",
@@ -195,7 +196,7 @@ def test_lazy_load() -> None:
 
 def test_get_total_pages() -> None:
     """Test PDFLoader.get_total_pages() independently."""
-    pdf_path = UPLOADS_DIR / "sample.pdf"
+    pdf_path = get_storage(StorageName.UPLOADS).get_by_id("sample.pdf")
 
     logger.info(
         "Testing PDFLoader.get_total_pages(): %s",

@@ -780,10 +780,13 @@ other relational data
 Uploaded document files are stored under the Git-ignored `uploads/` directory,
 shared by the API and ingestion worker. The worker reads the original file from
 this directory when indexing it; document bytes are not written to PostgreSQL
-for new uploads. This directory is anchored to the project root in
-`app/config/constants.py`, so its location does not depend on the process
-working directory. On startup, the worker moves older database-stored uploads
-to this directory and clears their legacy database file data.
+for new uploads. Artifacts use a separate `artifacts/` storage area. Both are
+accessed through the shared storage interface using `StorageName.UPLOADS` or
+`StorageName.ARTIFACTS`; the current filesystem provider can be replaced without
+changing service code. Set `UPLOADS_DIR` or `ARTIFACTS_DIR` to an absolute path
+to customize either location; defaults are anchored to the project root. On
+startup, the worker moves older database-stored uploads to the uploads area and
+clears their legacy database file data.
 
 ### Qdrant
 

@@ -1,7 +1,8 @@
 from pathlib import Path, PurePosixPath
 from uuid import UUID
 
-from app.config.constants import UPLOADS_DIR
+from app.storage.base import StorageName
+from app.storage.factory import get_storage
 
 
 def store_document_file(
@@ -22,36 +23,18 @@ def store_document_file(
         safe_filename,
     )
 
-    destination = resolve_document_file_path(storage_path.as_posix())
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(file_data)
+    get_storage(StorageName.UPLOADS).save(storage_path.as_posix(), file_data)
 
     return storage_path.as_posix()
 
 
 def resolve_document_file_path(storage_path: str) -> Path:
-    relative_path = PurePosixPath(storage_path)
-
-    if (
-        relative_path.is_absolute()
-        or not relative_path.parts
-        or ".." in relative_path.parts
-        or "." in relative_path.parts
-    ):
-        raise ValueError("Invalid document storage path.")
-
-    root = UPLOADS_DIR.resolve()
-    resolved_path = root.joinpath(*relative_path.parts).resolve()
-
-    if not resolved_path.is_relative_to(root):
-        raise ValueError("Document storage path is outside the uploads directory.")
-
-    return resolved_path
+    return get_storage(StorageName.UPLOADS).get_by_id(storage_path)
 
 
 def delete_document_file(storage_path: str) -> None:
     """Delete one file using its stored database path."""
-    resolve_document_file_path(storage_path).unlink(missing_ok=True)
+    get_storage(StorageName.UPLOADS).delete_by_id(storage_path)
 
 
 def delete_document_files(
@@ -66,7 +49,7 @@ def delete_document_files(
     before calling this function.
     """
     for storage_path in storage_paths:
-        relative_path = PurePosixPath(storage_path)
+        relative_path = PurePosixPath(storage_path.replace("\\", "/"))
 
         # Ensure the path belongs to this user's directory.
         if (

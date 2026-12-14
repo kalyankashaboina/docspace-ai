@@ -1,8 +1,9 @@
+from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.config.constants import VectorStoreBackend
+from app.config.constants import ARTIFACTS_DIR, UPLOADS_DIR, VectorStoreBackend
 
 
 class Settings(BaseSettings):
@@ -49,6 +50,8 @@ class Settings(BaseSettings):
     chroma_host: str = "chroma"
     chroma_port: int = 8000
     chroma_collection_name: str = "documents"
+    uploads_dir: Path = UPLOADS_DIR
+    artifacts_dir: Path = ARTIFACTS_DIR
 
     model_config = SettingsConfigDict(
         env_file=".env",
