@@ -1,5 +1,5 @@
+
 from pathlib import Path, PurePosixPath
-from tempfile import NamedTemporaryFile
 from uuid import UUID
 
 from app.config.constants import UPLOADS_DIR
@@ -25,24 +25,7 @@ def store_document_file(
 
     destination = resolve_document_file_path(storage_path.as_posix())
     destination.parent.mkdir(parents=True, exist_ok=True)
-
-    temporary_path: Path | None = None
-
-    try:
-        with NamedTemporaryFile(
-            mode="wb",
-            dir=destination.parent,
-            prefix=f".{destination.name}.",
-            delete=False,
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            temporary_file.write(file_data)
-
-        temporary_path.replace(destination)
-
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+    destination.write_bytes(file_data)
 
     return storage_path.as_posix()
 
@@ -70,6 +53,7 @@ def resolve_document_file_path(storage_path: str) -> Path:
 
 
 def delete_document_file(storage_path: str) -> None:
+    """Delete one file using its stored database path."""
     resolve_document_file_path(storage_path).unlink(missing_ok=True)
 
 
@@ -77,9 +61,23 @@ def delete_document_files(
     *,
     user_id: UUID,
     document_id: UUID,
+    storage_paths: list[str],
 ) -> None:
-    # Documents are stored directly inside the user's folder.
-    # Delete only through the document's stored database path.
-    raise NotImplementedError(
-        "Pass the document's storage_path to delete_document_file()."
-    )
+    """Delete all files associated with a document.
+
+    Retrieve storage_paths from the database for this user and document
+    before calling this function.
+    """
+    for storage_path in storage_paths:
+        relative_path = PurePosixPath(storage_path)
+
+        # Ensure the path belongs to this user's directory.
+        if (
+            not relative_path.parts
+            or relative_path.parts[0] != str(user_id)
+            or len(relative_path.parts) < 2
+        ):
+            raise ValueError("Storage path does not belong to this user.")
+
+        delete_document_file(storage_path)
+

@@ -5,7 +5,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name":  " App Attach to app container",
+            "name": " App Attach to app container",
             "type": "debugpy",
             "request": "attach",
             "connect": {
@@ -33,6 +33,16 @@
                     "remoteRoot": "/app"
                 }
             ]
+        },
+        // local debug for Azure OpenAI
+        {
+            "name": "Test Azure OpenAI Locally",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "app.rag.azure_openai",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": true
         }
     ]
 }
