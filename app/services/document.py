@@ -16,8 +16,9 @@ from app.exceptions.chat_app_exceptions import (
 from app.models.document import Document, DocumentSourceType, DocumentStatus
 from app.models.ingestion_job import IngestionJobType
 from app.models.user import User
-from app.rag.chroma import get_vector_store
-from app.rag.loaders.detector import detect_source_type
+from app.rag.exceptions import RAGUnsupportedSourceError
+from app.rag.ingestion.loaders.detector import detect_source_type
+from app.rag.store.chroma import delete_document
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 from app.storage.document_files import (
@@ -36,7 +37,6 @@ class DocumentService:
     ):
         self.document_repo = document_repo
         self.ingestion_job_repo = ingestion_job_repo
-        self.vector_store = get_vector_store()
 
     # Create a document, store its file, and queue background ingestion.
     async def create_document(
@@ -249,7 +249,7 @@ class DocumentService:
         storage_path = document.storage_path
 
         # Delete vectors first. If this fails, PostgreSQL remains unchanged.
-        await self.vector_store.delete_document(str(document.id))
+        await delete_document(str(document.id))
 
         try:
             # Delete the PostgreSQL record and commit the transaction.
@@ -355,7 +355,7 @@ class DocumentService:
                 filename=filename,
                 mime_type=mime_type,
             )
-        except ValueError as exc:
+        except RAGUnsupportedSourceError as exc:
             raise DocumentUnsupported(
                 f"Uploaded file type is not supported: {filename}"
             ) from exc

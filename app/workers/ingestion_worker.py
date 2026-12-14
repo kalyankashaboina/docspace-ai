@@ -6,13 +6,13 @@ import traceback
 from datetime import datetime, timezone
 from uuid import UUID
 
-from app.rag.ingestion_pipeline import IngestionPipeline
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.ingestion_job import (
     IngestionJobStatus,
     IngestionStage,
 )
+from app.rag.ingestion.pipeline import IngestionPipeline
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 from app.storage.document_files import resolve_document_file_path
@@ -215,6 +215,7 @@ class IngestionWorker:
 
             indexed_chunks = await self.pipeline.run(
                 file_path,
+                 user_id=document_data["user_id"],
                 filename=document_data["filename"],
                 mime_type=document_data["mime_type"],
                 metadata=metadata,

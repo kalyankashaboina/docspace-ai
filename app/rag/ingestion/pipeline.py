@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import asyncio
@@ -20,6 +21,7 @@ from app.rag.store.chroma import add_chunks
 
 logger = logging.getLogger(__name__)
 
+
 ProgressCallback = Callable[
     [int | None, int, int, int | None, int],
     Awaitable[None],
@@ -32,7 +34,7 @@ StageCallback = Callable[
 
 
 class IngestionPipeline:
-    """Coordinate document ingestion."""
+    """Coordinate document loading, chunking, embedding, and indexing."""
 
     def __init__(
         self,
@@ -40,20 +42,28 @@ class IngestionPipeline:
         batch_size: int = 32,
     ) -> None:
         validate_batch_size(batch_size)
-
         self.batch_size = batch_size
 
     async def run(
         self,
         source: str | Path,
         *,
+        user_id: str,
         filename: str | None = None,
         mime_type: str | None = None,
         metadata: dict[str, object] | None = None,
         progress_callback: ProgressCallback | None = None,
         stage_callback: StageCallback | None = None,
     ) -> int:
-        """Load, chunk, embed, and index a document."""
+        """Load, chunk, embed, and index a user-owned document."""
+
+        user_id = validate_user_id(user_id)
+
+        # Trusted ownership metadata always takes precedence.
+        source_metadata = {
+            **(metadata or {}),
+            "user_id": user_id,
+        }
 
         source_type = detect_source_type(
             filename=filename or Path(source).name,
@@ -64,7 +74,10 @@ class IngestionPipeline:
         loader = get_loader(source_type)
 
         if stage_callback:
-            await stage_callback(IngestionStage.LOADING, 0)
+            await stage_callback(
+                IngestionStage.LOADING,
+                0,
+            )
 
         total_pages = count_pages(
             source,
@@ -72,22 +85,28 @@ class IngestionPipeline:
             loader,
         )
 
+        # Load image documents.
         if source_type == SourceType.IMAGE:
             documents = iter(
                 await asyncio.to_thread(
                     loader.load,
                     source,
-                    metadata=metadata,
+                    metadata=source_metadata,
                 )
             )
+
+        # Lazily load other document types.
         else:
             documents = loader.lazy_load(
                 source,
-                metadata=metadata,
+                metadata=source_metadata,
             )
 
         if stage_callback:
-            await stage_callback(IngestionStage.CHUNKING, 0)
+            await stage_callback(
+                IngestionStage.CHUNKING,
+                0,
+            )
 
         chunk_count = 0
         indexed_count = 0
@@ -113,12 +132,14 @@ class IngestionPipeline:
                 chunks,
                 source_type,
                 batch_number,
-                stage_callback,
+                user_id=user_id,
+                stage_callback=stage_callback,
             )
 
             chunk_count += len(chunks)
             indexed_count += saved_count
 
+            # Track completed pages.
             for chunk in chunks:
                 page = chunk.metadata.get("page")
 
@@ -129,6 +150,7 @@ class IngestionPipeline:
                 ):
                     pages_done.add(page)
 
+            # Report ingestion progress.
             if progress_callback:
                 await progress_callback(
                     total_pages,
@@ -139,8 +161,9 @@ class IngestionPipeline:
                 )
 
         logger.info(
-            "Ingestion completed: source_type=%s, "
+            "Ingestion completed: user_id=%s, source_type=%s, "
             "chunks=%s, indexed=%s, pages=%s, total_pages=%s",
+            user_id,
             source_type.value,
             chunk_count,
             indexed_count,
@@ -155,16 +178,30 @@ class IngestionPipeline:
         chunks: list[Document],
         source_type: SourceType,
         batch_number: int,
+        *,
+        user_id: str,
         stage_callback: StageCallback | None = None,
     ) -> int:
-        """Create, embed, and save one batch of chunks."""
+        """Create, embed, and save one batch of user-owned chunks."""
 
         if not chunks:
             return 0
 
-        records = create_chunks(chunks, source_type)
+        user_id = validate_user_id(user_id)
 
-        texts = [record.content for record in records]
+        records = create_chunks(
+            chunks,
+            source_type,
+            user_id=user_id,
+        )
+
+        if not records:
+            return 0
+
+        texts = [
+            record.content
+            for record in records
+        ]
 
         if stage_callback:
             await stage_callback(
@@ -189,7 +226,7 @@ class IngestionPipeline:
 
 
 def validate_batch_size(batch_size: int) -> None:
-    """Validate the batch size."""
+    """Validate the configured ingestion batch size."""
 
     if (
         isinstance(batch_size, bool)
@@ -199,27 +236,48 @@ def validate_batch_size(batch_size: int) -> None:
         raise RAGValidationError()
 
 
+def validate_user_id(user_id: str) -> str:
+    """Validate and normalize the document owner's ID."""
+
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise RAGValidationError()
+
+    return user_id.strip()
+
+
 def create_chunks(
     documents: Iterable[Document],
     source_type: SourceType,
+    *,
+    user_id: str,
 ) -> list[DocumentChunk]:
-    """Convert loaded documents into application chunks."""
+    """Convert loaded documents into user-owned application chunks."""
+
+    user_id = validate_user_id(user_id)
 
     records: list[DocumentChunk] = []
 
     for document in documents:
+        # Copy metadata without modifying the original Document.
         metadata = dict(document.metadata)
 
         document_id = metadata.get("document_id")
 
-        if not isinstance(document_id, (str, UUID)) or not str(document_id).strip():
+        if (
+            not isinstance(document_id, (str, UUID))
+            or not str(document_id).strip()
+        ):
             raise RAGValidationError()
 
         document_id = str(document_id).strip()
 
         version = metadata.get("document_version")
 
-        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version < 1
+        ):
             raise RAGValidationError()
 
         chunk_index = metadata.get("chunk_index")
@@ -231,8 +289,18 @@ def create_chunks(
         ):
             raise RAGValidationError()
 
-        chunk_id = f"{document_id}:v{version}:chunk-{chunk_index}"
+        if not isinstance(document.page_content, str):
+            raise RAGValidationError()
 
+        if not document.page_content.strip():
+            raise RAGValidationError()
+
+        chunk_id = (
+            f"{document_id}:v{version}:chunk-{chunk_index}"
+        )
+
+        # Enforce trusted ownership on every individual chunk.
+        metadata["user_id"] = user_id
         metadata["document_id"] = document_id
         metadata["document_version"] = version
         metadata["source_type"] = source_type.value
@@ -258,7 +326,11 @@ def count_pages(
     if source_type != SourceType.PDF:
         return None
 
-    get_total_pages = getattr(loader, "get_total_pages", None)
+    get_total_pages = getattr(
+        loader,
+        "get_total_pages",
+        None,
+    )
 
     if not callable(get_total_pages):
         return None

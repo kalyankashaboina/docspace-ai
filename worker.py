@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 
 from app.config.database import database
-from app.rag.ingestion_pipeline import IngestionPipeline
+from app.rag.ingestion.pipeline import IngestionPipeline
 from app.repositories.document import DocumentRepository
 from app.repositories.ingestion_job import IngestionJobRepository
 from app.workers.ingestion_worker import IngestionWorker

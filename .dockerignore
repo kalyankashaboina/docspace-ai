@@ -1,23 +1,54 @@
+
+# Python virtual environments
 .venv/
+venv/
+
+# Python cache
 __pycache__/
-*.pyc
+*.py[cod]
 *.pyo
 *.pyd
 
+# Git
 .git/
 .gitignore
 
+# Environment files
 .env
 .env.*
+!.env.example
 
+# Testing and type checking
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 
-tests/
-
+# IDE
+.idea/
+.vscode/
 pylance/
 
-
+# Logs
 *.log
 *.logs
+logs/
+
+# Runtime data
+uploads/
+
+# Notebooks
+app/notebooks/
+
+# Frontend (exclude only if frontend is built separately)
+frontend/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# OS files
+.DS_Store
+Thumbs.db

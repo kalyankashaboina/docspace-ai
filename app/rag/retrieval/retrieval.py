@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from uuid import UUID
@@ -16,7 +17,7 @@ async def retrieve_chunks(
     document_ids: list[str | UUID] | None = None,
     top_k: int = 5,
 ) -> list[RetrievedChunk]:
-    """Retrieve relevant chunks from selected documents."""
+    """Retrieve chunks belonging exclusively to the requested user."""
 
     question = validate_question(question)
     user_id = validate_user_id(user_id)
@@ -32,20 +33,35 @@ async def retrieve_chunks(
 
     query_embedding = await embed_query(question)
 
+  
     filters: dict[str, object] = {
-        "document_id": {"$in": normalized_document_ids},
+        "user_id": user_id,
+        "document_id": {
+            "$in": normalized_document_ids,
+        },
     }
 
-    return await search_chunks(
+    chunks = await search_chunks(
         embedding=query_embedding,
         top_k=top_k,
         filters=filters,
     )
 
 
-def validate_question(question: str) -> str:
-    """Validate and normalize the search question."""
+    # Never allow another user's chunks into the LLM context.
+    for retrieved in chunks:
+        metadata = retrieved.chunk.metadata
 
+        if metadata.get("user_id") != user_id:
+            raise RAGValidationError()
+
+        if metadata.get("document_id") not in normalized_document_ids:
+            raise RAGValidationError()
+
+    return chunks
+
+
+def validate_question(question: str) -> str:
     if not isinstance(question, str) or not question.strip():
         raise RAGValidationError()
 
@@ -53,8 +69,6 @@ def validate_question(question: str) -> str:
 
 
 def validate_user_id(user_id: str) -> str:
-    """Validate and normalize the user ID."""
-
     if not isinstance(user_id, str) or not user_id.strip():
         raise RAGValidationError()
 
@@ -62,8 +76,6 @@ def validate_user_id(user_id: str) -> str:
 
 
 def validate_top_k(top_k: int) -> None:
-    """Validate the number of chunks to retrieve."""
-
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
         raise RAGValidationError()
 
@@ -73,7 +85,6 @@ def normalize_document_ids(
     document_id: str | UUID | None = None,
     document_ids: list[str | UUID] | None = None,
 ) -> list[str]:
-    """Validate, normalize, and remove duplicate document IDs."""
 
     if document_ids is not None and not isinstance(document_ids, list):
         raise RAGValidationError()

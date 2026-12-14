@@ -1,4 +1,8 @@
+
 services:
+  # ==========================================
+  # PostgreSQL Database
+  # ==========================================
   db:
     image: postgres:16
     container_name: ai_chatbot_postgres
@@ -26,6 +30,9 @@ services:
       retries: 10
 
 
+  # ==========================================
+  # ChromaDB Vector Database
+  # ==========================================
   chromadb:
     image: chromadb/chroma:latest
     container_name: ai_chatbot_chromadb
@@ -38,8 +45,9 @@ services:
       - chroma_data:/data
 
 
-
-
+  # ==========================================
+  # pgAdmin
+  # ==========================================
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: ai_chatbot_pgadmin
@@ -60,10 +68,16 @@ services:
         condition: service_healthy
 
 
+  # ==========================================
+  # FastAPI Backend
+  # ==========================================
   app:
     build:
       context: .
       dockerfile: Dockerfile
+
+    image: ai-chatbot-backend:dev
+    pull_policy: build
 
     container_name: ai_chatbot_backend
     restart: unless-stopped
@@ -105,14 +119,20 @@ services:
       [
         "sh",
         "-c",
-        "alembic upgrade head && python -Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5678 -m uvicorn main:app --host 0.0.0.0 --port 8000"
+        "alembic upgrade head && python -Xfrozen_modules=off -m debugpy --listen 0.0.0.0:5678 -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app"
       ]
 
 
+  # ==========================================
+  # Background Worker
+  # ==========================================
   worker:
     build:
       context: .
       dockerfile: Dockerfile
+
+    image: ai-chatbot-backend:dev
+    pull_policy: build
 
     container_name: ai_chatbot_worker
     restart: unless-stopped
@@ -151,6 +171,9 @@ services:
       ]
 
 
+  # ==========================================
+  # Frontend
+  # ==========================================
   frontend:
     build:
       context: ./frontend
@@ -163,9 +186,13 @@ services:
       - "3000:80"
 
     depends_on:
-      - app
+      app:
+        condition: service_healthy
 
 
+# ==========================================
+# Persistent Volumes
+# ==========================================
 volumes:
   postgres_data:
   chroma_data:
