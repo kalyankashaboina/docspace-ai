@@ -1,4 +1,3 @@
-
 import hashlib
 import logging
 from uuid import UUID
@@ -23,6 +22,7 @@ from app.storage.document_files import (
     delete_document_file,
     store_document_file,
 )
+from app.rag.chroma import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -32,11 +32,10 @@ class DocumentService:
         self,
         document_repo: DocumentRepository,
         ingestion_job_repo: IngestionJobRepository,
-        vector_store,
     ):
         self.document_repo = document_repo
         self.ingestion_job_repo = ingestion_job_repo
-        self.vector_store = vector_store
+        self.vector_store = get_vector_store()
 
     # Create a document, store its file, and queue background ingestion.
     async def create_document(
@@ -50,7 +49,7 @@ class DocumentService:
         file_data, filename, mime_type = await self.validate_uploaded_file(file)
         content_hash = self.calculate_content_hash(file_data)
 
-        await self.check_duplicate(
+        res = await self.check_duplicate(
             db,
             user_id=current_user.id,
             content_hash=content_hash,
@@ -370,21 +369,17 @@ class DocumentService:
         exclude_document_id: UUID | None = None,
     ) -> None:
         if exclude_document_id is None:
-            existing_document = (
-                await self.document_repo.get_by_content_hash(
-                    db=db,
-                    user_id=user_id,
-                    content_hash=content_hash,
-                )
+            existing_document = await self.document_repo.get_by_content_hash(
+                db=db,
+                user_id=user_id,
+                content_hash=content_hash,
             )
         else:
-            existing_document = (
-                await self.document_repo.get_by_content_hash_except(
-                    db=db,
-                    user_id=user_id,
-                    content_hash=content_hash,
-                    document_id=exclude_document_id,
-                )
+            existing_document = await self.document_repo.get_by_content_hash_except(
+                db=db,
+                user_id=user_id,
+                content_hash=content_hash,
+                document_id=exclude_document_id,
             )
 
         if existing_document is not None:

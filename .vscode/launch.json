@@ -5,7 +5,7 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Attach to app container",
+            "name":  " App Attach to app container",
             "type": "debugpy",
             "request": "attach",
             "connect": {
@@ -20,7 +20,7 @@
             ]
         },
         {
-            "name": "Attach to worker container",
+            "name": "Worker Attach to worker container",
             "type": "debugpy",
             "request": "attach",
             "connect": {

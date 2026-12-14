@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 from functools import lru_cache
-from app.config.settings import settings
 
 from sentence_transformers import SentenceTransformer
+
+from app.config.settings import settings
 
 
 class Embedder:
@@ -24,15 +25,9 @@ class Embedder:
         if not texts:
             return []
 
-        normalized_texts = [
-            text.strip()
-            for text in texts
-        ]
+        normalized_texts = [text.strip() for text in texts]
 
-        if any(
-            not text
-            for text in normalized_texts
-        ):
+        if any(not text for text in normalized_texts):
             raise ValueError(
                 "Embedding texts cannot contain empty values.",
             )

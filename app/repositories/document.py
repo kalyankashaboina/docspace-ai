@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from sqlalchemy import select
@@ -189,7 +188,8 @@ class DocumentRepository:
 
         result = await db.execute(statement)
 
-        return result.scalar_one_or_none()
+        res= result.scalar_one_or_none()
+        return res
 
     async def get_ingestion_state(
         self,

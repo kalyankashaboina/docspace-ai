@@ -1,6 +1,6 @@
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
-from uuid import UUID, uuid4
+from uuid import UUID
 
 DOCUMENT_STORAGE_ROOT = Path("uploads")
 
@@ -13,10 +13,14 @@ def store_document_file(
     document_version: int,
     original_filename: str,
 ) -> str:
+    safe_filename = Path(original_filename).name
+
+    if not safe_filename or safe_filename in {".", ".."}:
+        raise ValueError("Invalid document filename.")
+
     storage_path = PurePosixPath(
         str(user_id),
-        str(document_id),
-        f"v{document_version}-{uuid4().hex}{Path(original_filename).suffix}",
+        safe_filename,
     )
 
     destination = resolve_document_file_path(storage_path.as_posix())
@@ -74,19 +78,8 @@ def delete_document_files(
     user_id: UUID,
     document_id: UUID,
 ) -> None:
-    document_directory = resolve_document_file_path(
-        f"{user_id}/{document_id}/placeholder",
-    ).parent
-
-    if not document_directory.exists():
-        return
-
-    for path in document_directory.iterdir():
-        if path.is_file():
-            path.unlink()
-        else:
-            raise OSError(
-                f"Unexpected directory in document storage: {path}"
-            )
-
-    document_directory.rmdir()
+    # Documents are stored directly inside the user's folder.
+    # Delete only through the document's stored database path.
+    raise NotImplementedError(
+        "Pass the document's storage_path to delete_document_file()."
+    )

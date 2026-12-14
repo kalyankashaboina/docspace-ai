@@ -1,0 +1,1867 @@
+﻿
+============================================================
+FILE: app\rag\__init__.py
+============================================================
+
+
+============================================================
+FILE: app\rag\azure_openai.py
+============================================================
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from langchain_openai import AzureChatOpenAI
+from pydantic import SecretStr
+
+from app.config.settings import settings
+
+
+@lru_cache(maxsize=1)
+def get_llm() -> AzureChatOpenAI:
+    return AzureChatOpenAI(
+        azure_endpoint=settings.azure_openai_endpoint,
+        api_key=SecretStr(settings.azure_openai_api_key),
+        azure_deployment=settings.azure_openai_deployment,
+        api_version=settings.azure_openai_api_version,
+    )
+
+
+============================================================
+FILE: app\rag\chroma.py
+============================================================
+
+import asyncio
+from functools import lru_cache
+from typing import Any
+
+from langchain_chroma import Chroma
+
+from app.config.settings import settings
+from app.rag.models.entities import DocumentChunk, RetrievedChunk
+
+
+class ChromaVectorStore:
+    """Manage document vectors in ChromaDB."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        collection_name: str,
+    ) -> None:
+        """Initialize the ChromaDB vector store connection."""
+
+        self._store = Chroma(
+            collection_name=collection_name,
+            embedding_function=None,
+            client=None,
+            persist_directory=None,
+            host=host,
+            port=port,
+        )
+
+    async def add_chunks(
+        self,
+        chunks: list[DocumentChunk],
+        embeddings: list[list[float]],
+    ) -> None:
+        """Add new chunks or update existing chunks."""
+
+        self._check_chunks(chunks, embeddings)
+
+        if not chunks:
+            return
+
+        await asyncio.to_thread(
+            self._store._collection.upsert,
+            ids=[chunk.id for chunk in chunks],
+            documents=[chunk.content for chunk in chunks],
+            embeddings=embeddings,
+            metadatas=[self._clean_metadata(chunk.metadata) for chunk in chunks],
+        )
+
+    async def search_chunks(
+        self,
+        embedding: list[float],
+        top_k: int,
+        filters: dict[str, Any] | None = None,
+    ) -> list[RetrievedChunk]:
+        """Search for the most similar document chunks."""
+
+        if top_k < 1:
+            raise ValueError("top_k must be greater than zero")
+
+        if not embedding:
+            raise ValueError("Embedding cannot be empty")
+
+        search_options: dict[str, Any] = {
+            "query_embeddings": [embedding],
+            "n_results": top_k,
+            "include": ["documents", "metadatas", "distances"],
+        }
+
+        if filters:
+            search_options["where"] = self._build_search_filter(filters)
+
+        results = await asyncio.to_thread(
+            self._store._collection.query,
+            **search_options,
+        )
+
+        return self._convert_search_results(results)
+
+    async def delete_document(self, document_id: str) -> None:
+        """Delete all chunks belonging to a document."""
+
+        self._check_document_id(document_id)
+
+        await self._delete_by_filter({"document_id": document_id})
+
+    async def delete_version(
+        self,
+        document_id: str,
+        version: int,
+    ) -> None:
+        """Delete chunks belonging to a specific version."""
+
+        self._check_document_id(document_id)
+        self._check_version(version)
+
+        await self._delete_by_filter(
+            {
+                "$and": [
+                    {"document_id": document_id},
+                    {"document_version": version},
+                ]
+            }
+        )
+
+    async def delete_old_versions(
+        self,
+        document_id: str,
+        current_version: int,
+    ) -> None:
+        """Delete chunks belonging to versions older than the current version."""
+
+        self._check_document_id(document_id)
+        self._check_version(current_version)
+
+        await self._delete_by_filter(
+            {
+                "$and": [
+                    {"document_id": document_id},
+                    {"document_version": {"$lt": current_version}},
+                ]
+            }
+        )
+
+    async def _delete_by_filter(
+        self,
+        filters: dict[str, Any],
+    ) -> None:
+        """Delete chunks matching the given metadata filters."""
+
+        await asyncio.to_thread(
+            self._store._collection.delete,
+            where=filters,
+        )
+
+    @staticmethod
+    def _check_chunks(
+        chunks: list[DocumentChunk],
+        embeddings: list[list[float]],
+    ) -> None:
+        """Validate chunks and embeddings before saving them."""
+
+        if len(chunks) != len(embeddings):
+            raise ValueError("The number of chunks and embeddings must match")
+
+        chunk_ids: set[str] = set()
+
+        for chunk in chunks:
+            if not chunk.id or not chunk.id.strip():
+                raise ValueError("Chunk ID cannot be empty")
+
+            if chunk.id in chunk_ids:
+                raise ValueError(f"Duplicate chunk ID: {chunk.id}")
+
+            chunk_ids.add(chunk.id)
+
+            if not chunk.content or not chunk.content.strip():
+                raise ValueError(f"Chunk content cannot be empty: {chunk.id}")
+
+        for embedding in embeddings:
+            if not embedding:
+                raise ValueError("Embedding cannot be empty")
+
+    @staticmethod
+    def _check_document_id(document_id: str) -> None:
+        """Validate the document ID."""
+
+        if not document_id or not document_id.strip():
+            raise ValueError("document_id cannot be empty")
+
+    @staticmethod
+    def _check_version(version: int) -> None:
+        """Validate the document version."""
+
+        if version < 1:
+            raise ValueError("version must be greater than zero")
+
+    @staticmethod
+    def _clean_metadata(
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Remove metadata values that ChromaDB cannot store."""
+
+        clean_metadata: dict[str, Any] = {}
+
+        for key, value in metadata.items():
+            if value is None:
+                continue
+
+            if isinstance(value, (str, int, float, bool)):
+                clean_metadata[key] = value
+
+        return clean_metadata
+
+    @staticmethod
+    def _build_search_filter(
+        filters: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build a metadata filter for searching chunks."""
+
+        if not filters:
+            return {}
+
+        if len(filters) == 1:
+            key, value = next(iter(filters.items()))
+            return {key: value}
+
+        return {"$and": [{key: value} for key, value in filters.items()]}
+
+    @staticmethod
+    def _convert_search_results(
+        results: dict[str, Any],
+    ) -> list[RetrievedChunk]:
+        """Convert ChromaDB search results into retrieved chunks."""
+
+        ids = (results.get("ids") or [[]])[0]
+        contents = (results.get("documents") or [[]])[0]
+        metadatas = (results.get("metadatas") or [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+
+        retrieved_chunks: list[RetrievedChunk] = []
+
+        for rank, chunk_id in enumerate(ids, start=1):
+            content = contents[rank - 1]
+            metadata = metadatas[rank - 1] or {}
+
+            distance = distances[rank - 1] if rank - 1 < len(distances) else None
+
+            score = 1 / (1 + max(distance, 0)) if distance is not None else 0.0
+
+            retrieved_chunks.append(
+                RetrievedChunk(
+                    chunk_id=chunk_id,
+                    content=content,
+                    metadata=metadata,
+                    score=score,
+                    rank=rank,
+                    retrieval_method="vector",
+                )
+            )
+
+        return retrieved_chunks
+
+
+@lru_cache(maxsize=1)
+def get_vector_store() -> ChromaVectorStore:
+    """Return the cached ChromaDB vector store instance."""
+
+    return ChromaVectorStore(
+        host=settings.chroma_host,
+        port=settings.chroma_port,
+        collection_name=settings.chroma_collection_name,
+    )
+
+
+============================================================
+FILE: app\rag\chunker.py
+============================================================
+
+from collections.abc import Iterable, Iterator
+
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+def chunk_documents(
+    documents: Iterable[Document],
+    *,
+    chunk_size: int = 1000,
+    chunk_overlap: int = 150,
+    batch_size: int = 32,
+) -> Iterator[list[Document]]:
+    """Split documents into chunks and yield them in batches."""
+
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be greater than 0.")
+
+    if chunk_overlap < 0:
+        raise ValueError("chunk_overlap cannot be negative.")
+
+    if chunk_overlap >= chunk_size:
+        raise ValueError("chunk_overlap must be smaller than chunk_size.")
+
+    if batch_size <= 0:
+        raise ValueError("batch_size must be greater than 0.")
+
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+    )
+
+    batch: list[Document] = []
+    chunk_index = 0
+
+    for document in documents:
+        logger.debug(
+            "Processing page with metadata: %s",
+            document.metadata,
+        )
+
+        # Skip pages that contain no readable text.
+        if not document.page_content.strip():
+            continue
+
+        # Split this page independently.
+        chunks = splitter.split_documents([document])
+        source_metadata = document.metadata.copy()
+
+        for index, chunk in enumerate(chunks):
+            is_last_chunk = index == len(chunks) - 1
+
+            chunk.metadata = {
+                **source_metadata,
+                **chunk.metadata,
+                "chunk_index": chunk_index,
+                "is_last_chunk_on_page": is_last_chunk,
+            }
+
+            batch.append(chunk)
+            chunk_index += 1
+
+            # Yield a batch when it reaches the configured size.
+            if len(batch) >= batch_size:
+                yield batch
+                batch = []
+
+    # Yield any remaining chunks.
+    if batch:
+        yield batch
+
+
+============================================================
+FILE: app\rag\embedder.py
+============================================================
+
+from __future__ import annotations
+
+import asyncio
+from functools import lru_cache
+
+from sentence_transformers import SentenceTransformer
+
+from app.config.settings import settings
+
+
+class Embedder:
+    def __init__(
+        self,
+        *,
+        model_name: str,
+    ) -> None:
+        self._model = SentenceTransformer(
+            model_name,
+        )
+
+    async def embed_documents(
+        self,
+        texts: list[str],
+    ) -> list[list[float]]:
+        if not texts:
+            return []
+
+        normalized_texts = [text.strip() for text in texts]
+
+        if any(not text for text in normalized_texts):
+            raise ValueError(
+                "Embedding texts cannot contain empty values.",
+            )
+
+        embeddings = await asyncio.to_thread(
+            self._model.encode,
+            normalized_texts,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+        )
+
+        result = embeddings.tolist()
+
+        return result
+
+    async def embed_query(
+        self,
+        text: str,
+    ) -> list[float]:
+        normalized_text = text.strip()
+
+        if not normalized_text:
+            raise ValueError(
+                "Query text cannot be empty.",
+            )
+
+        embedding = await asyncio.to_thread(
+            self._model.encode,
+            normalized_text,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+        )
+
+        result = embedding.tolist()
+
+        return result
+
+
+@lru_cache(maxsize=1)
+def get_embedder() -> Embedder:
+    return Embedder(model_name=settings.embedding_model)
+
+
+============================================================
+FILE: app\rag\ingestion_pipeline.py
+============================================================
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Iterable
+from pathlib import Path
+
+from langchain_core.documents import Document
+from pypdf import PdfReader
+
+from app.rag.chroma import get_vector_store
+from app.rag.chunker import chunk_documents
+from app.rag.embedder import get_embedder
+from app.rag.loaders.detector import detect_source_type
+from app.rag.loaders.registry import LoaderRegistry
+from app.rag.models.entities import DocumentChunk
+from app.rag.models.enums import SourceType
+
+logger = logging.getLogger(__name__)
+
+ProgressCallback = Callable[
+    [int | None, int, int, int | None, int],
+    Awaitable[None],
+]
+
+
+class IngestionPipeline:
+    """Load, chunk, embed, and index documents incrementally."""
+
+    def __init__(self, *, batch_size: int = 32) -> None:
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero.")
+
+        self.loader_registry = LoaderRegistry()
+        self.embedder = get_embedder()
+        self.vector_store = get_vector_store()
+        self.batch_size = batch_size
+
+    async def run(
+        self,
+        source: str | Path,
+        *,
+        filename: str | None = None,
+        mime_type: str | None = None,
+        metadata: dict[str, object] | None = None,
+        progress_callback: ProgressCallback | None = None,
+    ) -> int:
+        """Load, chunk, embed, and index a source in batches."""
+
+        source_type = detect_source_type(
+            filename=filename or Path(source).name,
+            mime_type=mime_type,
+            source=str(source),
+        )
+
+        total_pages = self._get_total_pages(
+            source,
+            source_type=source_type,
+        )
+
+        loader = self.loader_registry.get(source_type)
+
+        documents = loader.lazy_load(
+            source,
+            metadata=metadata,
+        )
+        logger.info("documents=%s, source_type=%s", documents, source_type.value)
+        processed_chunks = 0
+        indexed_chunks = 0
+        processed_pages: set[int] = set()
+
+        for chunks in chunk_documents(
+            documents,
+            batch_size=self.batch_size,
+        ):
+            if not chunks:
+                continue
+
+            indexed_count = await self.embed_and_index_chunks(
+                chunks,
+                source_type,
+            )
+
+            processed_chunks += len(chunks)
+            indexed_chunks += indexed_count
+
+            for chunk in chunks:
+                page = chunk.metadata.get("page")
+
+                if (
+                    isinstance(page, int)
+                    and not isinstance(page, bool)
+                    and chunk.metadata.get("is_last_chunk_on_page") is True
+                ):
+                    processed_pages.add(page)
+
+            if progress_callback is not None:
+                await progress_callback(
+                    total_pages,
+                    len(processed_pages),
+                    processed_chunks,
+                    None,
+                    indexed_chunks,
+                )
+
+        # The final callback includes the total number of chunks.
+        if progress_callback is not None:
+            await progress_callback(
+                total_pages,
+                len(processed_pages),
+                processed_chunks,
+                processed_chunks,
+                indexed_chunks,
+            )
+
+        logger.info(
+            "Ingestion finished: source_type=%s, "
+            "processed_chunks=%s, indexed_chunks=%s, "
+            "processed_pages=%s, total_pages=%s",
+            source_type.value,
+            processed_chunks,
+            indexed_chunks,
+            len(processed_pages),
+            total_pages,
+        )
+
+        return indexed_chunks
+
+    async def embed_and_index_chunks(
+        self,
+        chunks: list[Document],
+        source_type: SourceType,
+    ) -> int:
+        """Embed and index one batch of chunks."""
+
+        if not chunks:
+            return 0
+
+        texts = [chunk.page_content for chunk in chunks]
+
+        embeddings = await self.embedder.embed_documents(texts)
+
+        records = self.create_document_chunks(
+            chunks,
+            source_type,
+        )
+
+        await self.vector_store.add_chunks(
+            records,
+            embeddings,
+        )
+
+        return len(records)
+
+    @staticmethod
+    def create_document_chunks(
+        chunks: Iterable[Document],
+        source_type: SourceType,
+    ) -> list[DocumentChunk]:
+        """Convert LangChain documents into application chunks."""
+
+        records: list[DocumentChunk] = []
+
+        for chunk in chunks:
+            chunk_metadata = dict(chunk.metadata)
+
+            document_id = chunk_metadata.get("document_id")
+            if document_id is None:
+                raise ValueError("document_id is missing from chunk metadata.")
+
+            version = int(chunk_metadata.get("document_version", 1))
+
+            chunk_index = chunk_metadata.get("chunk_index")
+            if chunk_index is None:
+                raise ValueError("chunk_index is missing from chunk metadata.")
+
+            chunk_id = f"{document_id}:v{version}:chunk-{chunk_index}"
+
+            chunk_metadata["document_id"] = str(document_id)
+            chunk_metadata["document_version"] = version
+            chunk_metadata["source_type"] = source_type.value
+
+            result = DocumentChunk(
+                id=chunk_id,
+                content=chunk.page_content,
+                metadata=chunk_metadata,
+            )
+
+            records.append(result)
+
+        return records
+
+    @staticmethod
+    def _get_total_pages(
+        source: str | Path,
+        *,
+        source_type: SourceType,
+    ) -> int | None:
+        """Return the PDF page count when available."""
+
+        if source_type != SourceType.PDF:
+            return None
+
+        try:
+            with open(source, "rb") as pdf_file:
+                reader = PdfReader(pdf_file)
+                result = len(reader.pages)
+                return result
+
+        except Exception:
+            logger.warning(
+                "Could not determine PDF page count for %s.",
+                source,
+                exc_info=True,
+            )
+            return None
+
+
+============================================================
+FILE: app\rag\loaders\__init__.py
+============================================================
+
+from app.rag.loaders.base import BaseLoader
+from app.rag.loaders.detector import (
+    SourceType,
+    detect_source_type,
+)
+from app.rag.loaders.registry import LoaderRegistry
+
+__all__ = [
+    "BaseLoader",
+    "LoaderRegistry",
+    "SourceType",
+    "detect_source_type",
+]
+
+
+============================================================
+FILE: app\rag\loaders\base.py
+============================================================
+
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from pathlib import Path
+
+from langchain_core.documents import Document
+
+
+class BaseLoader(ABC):
+    @abstractmethod
+    def load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def lazy_load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        raise NotImplementedError
+
+
+============================================================
+FILE: app\rag\loaders\detector.py
+============================================================
+
+from pathlib import Path
+
+from app.rag.models.enums import SourceType
+
+TEXT_EXTENSIONS = frozenset(
+    {
+        ".txt",
+        ".md",
+        ".csv",
+        ".log",
+    },
+)
+
+IMAGE_EXTENSIONS = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".tiff",
+        ".tif",
+    },
+)
+
+
+def detect_source_type(
+    *,
+    filename: str | None = None,
+    mime_type: str | None = None,
+    source: str | None = None,
+) -> SourceType:
+    normalized_mime = (mime_type or "").strip().lower()
+    normalized_source = (source or "").strip().lower()
+
+    if normalized_source.startswith(
+        ("http://", "https://"),
+    ):
+        result = SourceType.URL
+
+        return result
+
+    if normalized_mime == "application/pdf":
+        result = SourceType.PDF
+
+        return result
+
+    if normalized_mime == (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    ):
+        result = SourceType.DOCX
+
+        return result
+
+    if normalized_mime == (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    ):
+        result = SourceType.XLSX
+
+        return result
+
+    if normalized_mime.startswith("image/"):
+        result = SourceType.IMAGE
+
+        return result
+
+    if normalized_mime.startswith("text/"):
+        result = SourceType.TEXT
+
+        return result
+
+    normalized_filename = (filename or "").strip().lower()
+
+    suffix = Path(normalized_filename).suffix
+
+    if suffix == ".pdf":
+        result = SourceType.PDF
+
+        return result
+
+    if suffix == ".docx":
+        result = SourceType.DOCX
+
+        return result
+
+    if suffix == ".xlsx":
+        result = SourceType.XLSX
+
+        return result
+
+    if suffix in IMAGE_EXTENSIONS:
+        result = SourceType.IMAGE
+
+        return result
+
+    if suffix in TEXT_EXTENSIONS:
+        result = SourceType.TEXT
+
+        return result
+
+    raise ValueError(
+        f"Unsupported source type: {filename or mime_type or source}",
+    )
+
+
+============================================================
+FILE: app\rag\loaders\docx.py
+============================================================
+
+from collections.abc import Iterator
+from pathlib import Path
+
+from docx import Document as DocxDocument
+from docx.table import Table
+from docx.text.paragraph import Paragraph
+from langchain_core.documents import Document
+
+from app.rag.loaders.base import BaseLoader
+
+
+class DOCXLoader(BaseLoader):
+    def load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        documents = list(
+            self.lazy_load(
+                source,
+                metadata=metadata,
+            ),
+        )
+
+        result = documents
+
+        return result
+
+    def lazy_load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        path = self._validate_source(source)
+
+        source_metadata = metadata or {}
+        docx_document = DocxDocument(str(path))
+
+        paragraph_index = 0
+        table_index = 0
+
+        for block in docx_document.iter_inner_content():
+            if isinstance(block, Paragraph):
+                content = block.text.strip()
+
+                current_paragraph_index = paragraph_index
+                paragraph_index += 1
+
+                if not content:
+                    continue
+
+                document_metadata = {
+                    **source_metadata,
+                    "source_type": "docx",
+                    "file_name": source_metadata.get(
+                        "file_name",
+                        path.name,
+                    ),
+                    "content_type": "paragraph",
+                    "paragraph_index": current_paragraph_index,
+                }
+
+                result = Document(
+                    page_content=content,
+                    metadata=document_metadata,
+                )
+
+                yield result
+
+            elif isinstance(block, Table):
+                current_table_index = table_index
+                table_index += 1
+
+                for row_index, row in enumerate(block.rows):
+                    values = [cell.text.strip() for cell in row.cells]
+
+                    if not any(values):
+                        continue
+
+                    content = " | ".join(values)
+
+                    document_metadata = {
+                        **source_metadata,
+                        "source_type": "docx",
+                        "file_name": source_metadata.get(
+                            "file_name",
+                            path.name,
+                        ),
+                        "content_type": "table_row",
+                        "table_index": current_table_index,
+                        "row_index": row_index,
+                    }
+
+                    result = Document(
+                        page_content=content,
+                        metadata=document_metadata,
+                    )
+
+                    yield result
+
+    @staticmethod
+    def _validate_source(
+        source: str | Path,
+    ) -> Path:
+        path = Path(source)
+
+        if not path.exists():
+            raise FileNotFoundError(
+                f"DOCX file not found: {path}",
+            )
+
+        if not path.is_file():
+            raise ValueError(
+                f"DOCX source is not a file: {path}",
+            )
+
+        if path.suffix.lower() != ".docx":
+            raise ValueError(
+                f"Expected DOCX file, got: {path.suffix}",
+            )
+
+        result = path
+
+        return result
+
+
+============================================================
+FILE: app\rag\loaders\image.py
+============================================================
+
+from collections.abc import Iterator
+from pathlib import Path
+
+from langchain_core.documents import Document
+
+from app.rag.loaders.base import BaseLoader
+
+
+class ImageLoader(BaseLoader):
+    SUPPORTED_EXTENSIONS = {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".bmp",
+        ".tif",
+        ".tiff",
+        ".webp",
+    }
+
+    def load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        path = self._validate_source(source)
+
+        raise NotImplementedError(
+            f"Image OCR is not implemented yet: {path}",
+        )
+
+        result: list[Document] = []
+        return result
+
+    def lazy_load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        path = self._validate_source(source)
+
+        raise NotImplementedError(
+            f"Image OCR is not implemented yet: {path}",
+        )
+
+        result = iter(())
+        yield from result
+
+    @staticmethod
+    def _validate_source(
+        source: str | Path,
+    ) -> Path:
+        path = Path(source)
+
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Image file not found: {path}",
+            )
+
+        if not path.is_file():
+            raise ValueError(
+                f"Image source is not a file: {path}",
+            )
+
+        if path.suffix.lower() not in ImageLoader.SUPPORTED_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported image format: {path.suffix}",
+            )
+
+        result = path
+
+        return result
+
+
+============================================================
+FILE: app\rag\loaders\pdf.py
+============================================================
+
+from collections.abc import Iterator
+from pathlib import Path
+
+from langchain_community.document_loaders import PyMuPDFLoader
+from langchain_core.documents import Document
+
+from app.rag.loaders.base import BaseLoader
+
+
+class PDFLoader(BaseLoader):
+    def load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        path = self._validate_source(source)
+
+        loader = PyMuPDFLoader(str(path))
+        documents = loader.load()
+
+        source_metadata = metadata or {}
+
+        for document in documents:
+            self._add_document_metadata(
+                document,
+                source_metadata,
+            )
+
+        result = documents
+
+        return result
+
+    def lazy_load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        path = self._validate_source(source)
+
+        loader = PyMuPDFLoader(str(path))
+        source_metadata = metadata or {}
+
+        for document in loader.lazy_load():
+            self._add_document_metadata(
+                document,
+                source_metadata,
+            )
+
+            result = document
+
+            yield result
+
+    @staticmethod
+    def _validate_source(
+        source: str | Path,
+    ) -> Path:
+        path = Path(source)
+
+        if not path.exists():
+            raise FileNotFoundError(
+                f"PDF file not found: {path}",
+            )
+
+        if not path.is_file():
+            raise ValueError(
+                f"PDF source is not a file: {path}",
+            )
+
+        if path.suffix.lower() != ".pdf":
+            raise ValueError(
+                f"Expected PDF file, got: {path.suffix}",
+            )
+
+        result = path
+
+        return result
+
+    @staticmethod
+    def _add_document_metadata(
+        document: Document,
+        metadata: dict[str, object],
+    ) -> None:
+        existing_metadata = document.metadata.copy()
+
+        merged_metadata = {
+            **existing_metadata,
+            **metadata,
+            "source_type": "pdf",
+        }
+
+        source = existing_metadata.get("source")
+
+        if source and "file_name" not in merged_metadata:
+            merged_metadata["file_name"] = Path(
+                str(source),
+            ).name
+
+        page_number = existing_metadata.get("page")
+
+        if (
+            isinstance(page_number, int)
+            and not isinstance(page_number, bool)
+            and "page_number" not in merged_metadata
+        ):
+            merged_metadata["page_number"] = page_number + 1
+
+        document.metadata = merged_metadata
+
+
+============================================================
+FILE: app\rag\loaders\registry.py
+============================================================
+
+from app.rag.loaders.base import BaseLoader
+from app.rag.loaders.docx import DOCXLoader
+from app.rag.loaders.image import ImageLoader
+from app.rag.loaders.pdf import PDFLoader
+from app.rag.loaders.text import TextFileLoader
+from app.rag.loaders.url import URLLoader
+from app.rag.loaders.xlsx import XLSXLoader
+from app.rag.models.enums import SourceType
+
+
+class LoaderRegistry:
+    def __init__(self) -> None:
+        loaders = {
+            SourceType.PDF: PDFLoader(),
+            SourceType.DOCX: DOCXLoader(),
+            SourceType.XLSX: XLSXLoader(),
+            SourceType.TEXT: TextFileLoader(),
+            SourceType.URL: URLLoader(),
+            SourceType.IMAGE: ImageLoader(),
+        }
+
+        self._loaders = loaders
+
+    def get(
+        self,
+        source_type: SourceType,
+    ) -> BaseLoader:
+        loader = self._loaders.get(source_type)
+
+        if loader is None:
+            raise ValueError(
+                f"No loader registered for source type: {source_type}",
+            )
+
+        result = loader
+
+        return result
+
+
+============================================================
+FILE: app\rag\loaders\text.py
+============================================================
+
+from collections.abc import Iterator
+from pathlib import Path
+
+from langchain_community.document_loaders import (
+    TextLoader as LangChainTextLoader,
+)
+from langchain_core.documents import Document
+
+from app.rag.loaders.base import BaseLoader
+
+
+class TextFileLoader(BaseLoader):
+    def load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        path = self._validate_source(source)
+
+        loader = LangChainTextLoader(
+            str(path),
+            encoding="utf-8",
+            autodetect_encoding=True,
+        )
+
+        documents = loader.load()
+        source_metadata = metadata or {}
+
+        for document in documents:
+            self._add_document_metadata(
+                document,
+                source_metadata,
+            )
+
+        result = documents
+
+        return result
+
+    def lazy_load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        path = self._validate_source(source)
+
+        loader = LangChainTextLoader(
+            str(path),
+            encoding="utf-8",
+            autodetect_encoding=True,
+        )
+
+        source_metadata = metadata or {}
+
+        for document in loader.lazy_load():
+            self._add_document_metadata(
+                document,
+                source_metadata,
+            )
+
+            result = document
+
+            yield result
+
+    @staticmethod
+    def _validate_source(
+        source: str | Path,
+    ) -> Path:
+        path = Path(source)
+
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Text file not found: {path}",
+            )
+
+        if not path.is_file():
+            raise ValueError(
+                f"Text source is not a file: {path}",
+            )
+
+        result = path
+
+        return result
+
+    @staticmethod
+    def _add_document_metadata(
+        document: Document,
+        metadata: dict[str, object],
+    ) -> None:
+        existing_metadata = document.metadata.copy()
+
+        merged_metadata = {
+            **existing_metadata,
+            **metadata,
+            "source_type": "text",
+        }
+
+        source = existing_metadata.get("source")
+
+        if source and "file_name" not in merged_metadata:
+            merged_metadata["file_name"] = Path(
+                str(source),
+            ).name
+
+        document.metadata = merged_metadata
+
+
+============================================================
+FILE: app\rag\loaders\url.py
+============================================================
+
+from collections.abc import Iterator
+from urllib.parse import urlsplit
+
+from langchain_community.document_loaders import WebBaseLoader
+from langchain_core.documents import Document
+
+from app.rag.loaders.base import BaseLoader
+
+
+class URLLoader(BaseLoader):
+    def load(
+        self,
+        source: str,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        normalized_source = self._validate_source(source)
+
+        loader = WebBaseLoader(
+            web_paths=(normalized_source,),
+        )
+
+        documents = loader.load()
+        source_metadata = metadata or {}
+
+        for document in documents:
+            self._add_document_metadata(
+                document,
+                source_metadata,
+                normalized_source,
+            )
+
+        result = documents
+
+        return result
+
+    def lazy_load(
+        self,
+        source: str,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        normalized_source = self._validate_source(source)
+
+        loader = WebBaseLoader(
+            web_paths=(normalized_source,),
+        )
+
+        source_metadata = metadata or {}
+
+        for document in loader.lazy_load():
+            self._add_document_metadata(
+                document,
+                source_metadata,
+                normalized_source,
+            )
+
+            result = document
+
+            yield result
+
+    @staticmethod
+    def _validate_source(source: str) -> str:
+        normalized_source = source.strip()
+        parsed_url = urlsplit(normalized_source)
+
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname:
+            raise ValueError(
+                f"Invalid URL: {source}",
+            )
+
+        return normalized_source
+
+    @staticmethod
+    def _add_document_metadata(
+        document: Document,
+        metadata: dict[str, object],
+        normalized_source: str,
+    ) -> None:
+        existing_metadata = document.metadata.copy()
+
+        merged_metadata = {
+            **existing_metadata,
+            **metadata,
+            "source_type": "url",
+        }
+
+        if not merged_metadata.get("url"):
+            merged_metadata["url"] = (
+                existing_metadata.get("source") or normalized_source
+            )
+
+        document.metadata = merged_metadata
+
+
+============================================================
+FILE: app\rag\loaders\xlsx.py
+============================================================
+
+from collections.abc import Iterator
+from pathlib import Path
+
+from langchain_core.documents import Document
+from openpyxl import load_workbook
+
+from app.rag.loaders.base import BaseLoader
+
+
+class XLSXLoader(BaseLoader):
+    def load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> list[Document]:
+        documents = list(
+            self.lazy_load(
+                source,
+                metadata=metadata,
+            ),
+        )
+
+        result = documents
+
+        return result
+
+    def lazy_load(
+        self,
+        source: str | Path,
+        *,
+        metadata: dict[str, object] | None = None,
+    ) -> Iterator[Document]:
+        path = self._validate_source(source)
+
+        source_metadata = metadata or {}
+
+        workbook = load_workbook(
+            filename=path,
+            read_only=True,
+            data_only=True,
+        )
+
+        try:
+            for worksheet in workbook.worksheets:
+                for row_number, row in enumerate(
+                    worksheet.iter_rows(values_only=True),
+                    start=1,
+                ):
+                    values = [self._normalize_cell_value(value) for value in row]
+
+                    if not any(values):
+                        continue
+
+                    content = " | ".join(values)
+
+                    document_metadata = {
+                        **source_metadata,
+                        "source_type": "xlsx",
+                        "file_name": source_metadata.get(
+                            "file_name",
+                            path.name,
+                        ),
+                        "sheet_name": worksheet.title,
+                        "row_number": row_number,
+                    }
+
+                    result = Document(
+                        page_content=content,
+                        metadata=document_metadata,
+                    )
+
+                    yield result
+        finally:
+            workbook.close()
+
+    @staticmethod
+    def _validate_source(
+        source: str | Path,
+    ) -> Path:
+        path = Path(source)
+
+        if not path.exists():
+            raise FileNotFoundError(
+                f"XLSX file not found: {path}",
+            )
+
+        if not path.is_file():
+            raise ValueError(
+                f"XLSX source is not a file: {path}",
+            )
+
+        if path.suffix.lower() != ".xlsx":
+            raise ValueError(
+                f"Expected XLSX file, got: {path.suffix}",
+            )
+
+        result = path
+
+        return result
+
+    @staticmethod
+    def _normalize_cell_value(
+        value: object,
+    ) -> str:
+        if value is None:
+            result = ""
+
+            return result
+
+        if isinstance(value, bool):
+            result = str(value)
+
+            return result
+
+        if isinstance(value, (int, float)):
+            result = str(value)
+
+            return result
+
+        result = str(value).strip()
+
+        return result
+
+
+============================================================
+FILE: app\rag\models\entities.py
+============================================================
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.rag.models.enums import SourceType
+
+
+@dataclass(slots=True)
+class DocumentSource:
+    document_id: str
+    document_version: int
+    user_id: str
+    source_type: SourceType
+    file_name: str | None = None
+    source_url: str | None = None
+
+
+@dataclass(slots=True)
+class DocumentChunk:
+    id: str
+    content: str
+    metadata: dict[str, Any] = field(
+        default_factory=dict,
+    )
+
+
+@dataclass(slots=True)
+class RetrievedChunk:
+    chunk: DocumentChunk
+    score: float
+    rank: int
+    retrieval_method: str = "vector"
+
+
+============================================================
+FILE: app\rag\models\enums.py
+============================================================
+
+from enum import StrEnum
+
+
+class SourceType(StrEnum):
+    PDF = "pdf"
+    DOCX = "docx"
+    XLSX = "xlsx"
+    TEXT = "text"
+    URL = "url"
+    IMAGE = "image"
+
+
+============================================================
+FILE: app\rag\models\results.py
+============================================================
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from uuid import UUID
+
+from pydantic import BaseModel
+
+
+class Source(BaseModel):
+    document_id: UUID
+    document_version: int
+    chunk_id: str
+    file_name: str
+    score: float | None = None
+
+
+class RAGAnswer(BaseModel):
+    answer: str
+    sources: list[Source]
+    has_context: bool
+
+
+@dataclass(slots=True)
+class RAGAnswerStream:
+    tokens: AsyncIterator[str]
+    sources: list[Source]
+    has_context: bool
+
+
+============================================================
+FILE: app\rag\prompt.py
+============================================================
+
+from __future__ import annotations
+
+from langchain_core.prompts import ChatPromptTemplate
+
+prompt = ChatPromptTemplate.from_template(
+    """
+You are a helpful AI assistant.
+
+Answer the user's question using the provided context.
+
+Rules:
+- Use the context as the primary source of truth.
+- Do not invent information that is not supported by the context.
+- If the context does not contain enough information,
+  clearly say that you do not have enough information.
+- Keep the answer concise and relevant.
+
+Context:
+{context}
+
+Question:
+{question}
+
+Answer:
+""".strip(),
+)
+
+
+============================================================
+FILE: app\rag\retrieval.py
+============================================================
+
+from __future__ import annotations
+
+from app.rag.chroma import get_vector_store
+from app.rag.embedder import get_embedder
+from app.rag.models.entities import RetrievedChunk
+
+
+async def retrieve(
+    *,
+    question: str,
+    user_id: str,
+    document_id: str | None = None,
+    top_k: int = 5,
+) -> list[RetrievedChunk]:
+    query_embedding = await get_embedder().embed_query(question)
+
+    filters: dict[str, object] = {
+        "user_id": user_id,
+    }
+
+    if document_id:
+        filters["document_id"] = document_id
+
+    result = await get_vector_store().search_chunks(
+    embedding=query_embedding,
+    top_k=top_k,
+    filters=filters,
+    )
+
+    return result
+
+
+============================================================
+FILE: app\rag\service.py
+============================================================
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+from langchain_core.output_parsers import StrOutputParser
+
+from app.rag.azure_openai import get_llm
+from app.rag.models.entities import RetrievedChunk
+from app.rag.models.results import RAGAnswer, RAGAnswerStream, Source
+from app.rag.prompt import prompt
+from app.rag.retrieval import retrieve
+
+
+class RAGService:
+    def __init__(self) -> None:
+        self._chain = prompt | get_llm() | StrOutputParser()
+
+    async def answer(
+        self,
+        question: str,
+        *,
+        user_id: str,
+        document_id: str | None = None,
+        top_k: int = 5,
+    ) -> RAGAnswer:
+        question = _validate(
+            question=question,
+            user_id=user_id,
+            top_k=top_k,
+        )
+
+        chunks = await retrieve(
+            question=question,
+            user_id=user_id,
+            document_id=document_id,
+            top_k=top_k,
+        )
+
+        context = _build_context(chunks)
+
+        response = await self._chain.ainvoke(
+            {
+                "question": question,
+                "context": context,
+            }
+        )
+
+        sources = _build_sources(chunks)
+
+        result = RAGAnswer(
+            answer=response,
+            sources=sources,
+            has_context=bool(sources),
+        )
+
+        return result
+
+    async def stream_answer(
+        self,
+        question: str,
+        *,
+        user_id: str,
+        document_id: str | None = None,
+        top_k: int = 5,
+    ) -> RAGAnswerStream:
+        question = _validate(
+            question=question,
+            user_id=user_id,
+            top_k=top_k,
+        )
+
+        chunks = await retrieve(
+            question=question,
+            user_id=user_id,
+            document_id=document_id,
+            top_k=top_k,
+        )
+
+        context = _build_context(chunks)
+
+        sources = _build_sources(chunks)
+
+        result = RAGAnswerStream(
+            tokens=self._stream(
+                question=question,
+                context=context,
+            ),
+            sources=sources,
+            has_context=bool(sources),
+        )
+
+        return result
+
+    async def _stream(
+        self,
+        *,
+        question: str,
+        context: str,
+    ) -> AsyncIterator[str]:
+        async for chunk in self._chain.astream(
+            {
+                "question": question,
+                "context": context,
+            }
+        ):
+            if chunk:
+                yield chunk
+
+
+def _build_context(
+    chunks: list[RetrievedChunk],
+) -> str:
+    if not chunks:
+        result = "No relevant context was found."
+
+        return result
+
+    context_parts: list[str] = []
+
+    for index, retrieved_chunk in enumerate(
+        chunks,
+        start=1,
+    ):
+        chunk = retrieved_chunk.chunk
+
+        source = chunk.metadata.get(
+            "file_name",
+            "Unknown source",
+        )
+
+        context_parts.append(f"[Source {index}: {source}]\n{chunk.content}")
+
+    context = "\n\n".join(context_parts)
+
+    return context
+
+
+def _build_sources(
+    chunks: list[RetrievedChunk],
+) -> list[Source]:
+    sources = [
+        Source(
+            document_id=chunk.chunk.metadata["document_id"],
+            document_version=chunk.chunk.metadata["document_version"],
+            chunk_id=chunk.chunk.id,
+            file_name=chunk.chunk.metadata["file_name"],
+            score=chunk.score,
+        )
+        for chunk in chunks
+    ]
+
+    return sources
+
+
+def _validate(
+    *,
+    question: str,
+    user_id: str,
+    top_k: int,
+) -> str:
+    question = question.strip()
+
+    if not question:
+        raise ValueError("question is required.")
+
+    if not user_id:
+        raise ValueError("user_id is required.")
+
+    if top_k <= 0:
+        raise ValueError("top_k must be greater than zero.")
+
+    return question
+

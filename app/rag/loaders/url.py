@@ -1,4 +1,3 @@
-
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
@@ -6,6 +5,9 @@ from langchain_community.document_loaders import WebBaseLoader
 from langchain_core.documents import Document
 
 from app.rag.loaders.base import BaseLoader
+
+from app.utils.logger import get_logger
+logger=get_logger(__name__)
 
 
 class URLLoader(BaseLoader):
@@ -65,10 +67,7 @@ class URLLoader(BaseLoader):
         normalized_source = source.strip()
         parsed_url = urlsplit(normalized_source)
 
-        if (
-            parsed_url.scheme not in ("http", "https")
-            or not parsed_url.hostname
-        ):
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname:
             raise ValueError(
                 f"Invalid URL: {source}",
             )
@@ -91,8 +90,39 @@ class URLLoader(BaseLoader):
 
         if not merged_metadata.get("url"):
             merged_metadata["url"] = (
-                existing_metadata.get("source")
-                or normalized_source
+                existing_metadata.get("source") or normalized_source
             )
 
         document.metadata = merged_metadata
+
+
+
+def test_lazy_load() -> None:
+    """Test URLLoader.lazy_load() independently."""
+    source = "https://example.com"
+
+    logger.info("Testing URLLoader.lazy_load() with URL: %s", source)
+
+    loader = URLLoader()
+    documents = loader.lazy_load(
+        source,
+        metadata={"test_run": True},
+    )
+
+    first_document = next(documents, None)
+
+    if first_document is None:
+        logger.info("lazy_load() completed without yielding documents.")
+        return
+
+    logger.info("lazy_load() successfully yielded a document.")
+    logger.info("First document metadata: %s", first_document.metadata)
+    logger.info(
+        "Content preview: %s",
+        first_document.page_content[:200],
+    )
+
+
+if __name__ == "__main__":
+    # test_load()
+    test_lazy_load()

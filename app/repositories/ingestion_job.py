@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -49,9 +48,7 @@ class IngestionJobRepository:
         """Requeue jobs that have stopped making progress."""
 
         if stale_after_seconds <= 0:
-            raise ValueError(
-                "stale_after_seconds must be greater than zero."
-            )
+            raise ValueError("stale_after_seconds must be greater than zero.")
 
         current_time = datetime.now(timezone.utc)
         stale_before = current_time - timedelta(
@@ -74,8 +71,7 @@ class IngestionJobRepository:
                 started_at=None,
                 completed_at=None,
                 error_message=(
-                    "Job was recovered after becoming stale "
-                    "while processing."
+                    "Job was recovered after becoming stale while processing."
                 ),
                 retry_count=IngestionJob.retry_count + 1,
             )
@@ -204,9 +200,7 @@ class IngestionJobRepository:
 
         job.status = IngestionJobStatus.FAILED
         job.stage = IngestionStage.FAILED
-        job.error_message = (
-            error_message.strip() or "Unknown ingestion error"
-        )[:10000]
+        job.error_message = (error_message.strip() or "Unknown ingestion error")[:10000]
         job.completed_at = datetime.now(timezone.utc)
         job.retry_count += 1
 

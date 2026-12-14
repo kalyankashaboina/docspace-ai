@@ -898,7 +898,7 @@ The RAG service uses `top_k` to control how many chunks are retrieved.
 Example:
 
 ```python
-top_k=5
+top_k = 5
 ```
 
 means the vector store attempts to return the five most relevant chunks.

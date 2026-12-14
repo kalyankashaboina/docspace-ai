@@ -21,10 +21,10 @@ async def retrieve(
     if document_id:
         filters["document_id"] = document_id
 
-    chunks = await get_vector_store().search(
-        query_embedding=query_embedding,
-        top_k=top_k,
-        filters=filters,
+    result = await get_vector_store().search_chunks(
+    embedding=query_embedding,
+    top_k=top_k,
+    filters=filters,
     )
 
-    return chunks
+    return result

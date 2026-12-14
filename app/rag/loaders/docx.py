@@ -1,4 +1,3 @@
-
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -75,10 +74,7 @@ class DOCXLoader(BaseLoader):
                 table_index += 1
 
                 for row_index, row in enumerate(block.rows):
-                    values = [
-                        cell.text.strip()
-                        for cell in row.cells
-                    ]
+                    values = [cell.text.strip() for cell in row.cells]
 
                     if not any(values):
                         continue

@@ -1,4 +1,3 @@
-
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -48,10 +47,7 @@ class XLSXLoader(BaseLoader):
                     worksheet.iter_rows(values_only=True),
                     start=1,
                 ):
-                    values = [
-                        self._normalize_cell_value(value)
-                        for value in row
-                    ]
+                    values = [self._normalize_cell_value(value) for value in row]
 
                     if not any(values):
                         continue

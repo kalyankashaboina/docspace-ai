@@ -1,4 +1,3 @@
-
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -7,6 +6,8 @@ from langchain_core.documents import Document
 
 from app.rag.loaders.base import BaseLoader
 
+from app.utils.logger import get_logger
+logger=get_logger(__name__)
 
 class PDFLoader(BaseLoader):
     def load(
@@ -108,3 +109,57 @@ class PDFLoader(BaseLoader):
             merged_metadata["page_number"] = page_number + 1
 
         document.metadata = merged_metadata
+
+
+
+def test_load() -> None:
+    """Test PDFLoader.load() independently."""
+    pdf_path = Path("uploads/sample.pdf")
+
+    logger.info("Testing PDFLoader.load(): %s", pdf_path.resolve())
+
+    loader = PDFLoader()
+    documents = loader.load(
+        pdf_path,
+        metadata={"test_run": True},
+    )
+
+    logger.info("load() loaded %d document(s).", len(documents))
+
+    if documents:
+        logger.info("First document metadata: %s", documents[0].metadata)
+        logger.info(
+            "Content preview: %s",
+            documents[0].page_content[:200],
+        )
+
+
+def test_lazy_load() -> None:
+    """Test PDFLoader.lazy_load() independently."""
+    pdf_path = Path("uploads/sample.pdf")
+
+    logger.info("Testing PDFLoader.lazy_load(): %s", pdf_path.resolve())
+
+    loader = PDFLoader()
+    documents = loader.lazy_load(
+        pdf_path,
+        metadata={"test_run": True},
+    )
+
+    first_document = next(documents, None)
+
+    if first_document is None:
+        logger.info("lazy_load() yielded no documents.")
+        return
+
+    logger.info("lazy_load() successfully yielded a document.")
+    logger.info("First document metadata: %s", first_document.metadata)
+    logger.info(
+        "Content preview: %s",
+        first_document.page_content[:200],
+    )
+
+
+if __name__ == "__main__":
+    test_load()
+    test_lazy_load()

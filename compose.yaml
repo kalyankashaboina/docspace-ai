@@ -86,6 +86,9 @@ services:
     env_file:
       - .env
 
+    environment:
+      USER_AGENT: ${USER_AGENT:-AI_training_L1_Batch_01}
+
     ports:
       - "8000:8000"
       - "5678:5678"
@@ -118,6 +121,9 @@ services:
 
     env_file:
       - .env
+
+    environment:
+      USER_AGENT: ${USER_AGENT:-AI_training_L1_Batch_01}
 
     ports:
       - "5679:5679"

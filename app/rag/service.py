@@ -128,10 +128,7 @@ def _build_context(
             "Unknown source",
         )
 
-        context_parts.append(
-            f"[Source {index}: {source}]\n"
-            f"{chunk.content}"
-        )
+        context_parts.append(f"[Source {index}: {source}]\n{chunk.content}")
 
     context = "\n\n".join(context_parts)
 
@@ -170,8 +167,6 @@ def _validate(
         raise ValueError("user_id is required.")
 
     if top_k <= 0:
-        raise ValueError(
-            "top_k must be greater than zero."
-        )
+        raise ValueError("top_k must be greater than zero.")
 
     return question

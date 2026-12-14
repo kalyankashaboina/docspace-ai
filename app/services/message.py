@@ -86,15 +86,15 @@ class MessageService:
             return
 
         try:
-            user_message_data = MessageCreate(
-                content=question,
-            )
+            # user_message_data = MessageCreate(
+            #     content=question,
+            # )
 
-            user_message = await self.message_repo.create_message(
-                db=db,
-                conversation_id=conversation_id,
-                message_data=user_message_data,
-            )
+            # user_message = await self.message_repo.create_message(
+            #     db=db,
+            #     conversation_id=conversation_id,
+            #     message_data=user_message_data,
+            # )
 
             answer_stream = await self._rag_service.stream_answer(
                 question,
@@ -117,21 +117,16 @@ class MessageService:
             response_text = "".join(response_parts).strip()
 
             if not response_text:
-                raise ValueError(
-                    "The RAG service returned an empty answer."
-                )
+                raise ValueError("The RAG service returned an empty answer.")
 
-            assistant_message = (
-                await self.message_repo.create_assistant_message(
-                    db=db,
-                    conversation_id=conversation_id,
-                    content=response_text,
-                )
-            )
+            # assistant_message = await self.message_repo.create_assistant_message(
+            #     db=db,
+            #     conversation_id=conversation_id,
+            #     content=response_text,
+            # )
 
             sources = [
-                source.model_dump(mode="json")
-                for source in answer_stream.sources
+                source.model_dump(mode="json") for source in answer_stream.sources
             ]
 
             done_event = {

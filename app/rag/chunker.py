@@ -1,4 +1,3 @@
-
 from collections.abc import Iterable, Iterator
 
 from langchain_core.documents import Document
@@ -25,9 +24,7 @@ def chunk_documents(
         raise ValueError("chunk_overlap cannot be negative.")
 
     if chunk_overlap >= chunk_size:
-        raise ValueError(
-            "chunk_overlap must be smaller than chunk_size."
-        )
+        raise ValueError("chunk_overlap must be smaller than chunk_size.")
 
     if batch_size <= 0:
         raise ValueError("batch_size must be greater than 0.")
@@ -75,3 +72,94 @@ def chunk_documents(
     # Yield any remaining chunks.
     if batch:
         yield batch
+
+
+
+
+def test_chunk_documents() -> None:
+    """Test chunk_documents() with sample documents."""
+    documents = [
+        Document(
+            page_content=("This is a sample document for testing chunking. " * 50),
+            metadata={"page": 1, "document_id": "test-doc"},
+        ),
+        Document(
+            page_content=("This is a second sample document. " * 40),
+            metadata={"page": 2, "document_id": "test-doc"},
+        ),
+    ]
+
+    logger.info("Testing chunk_documents()")
+
+    batches = chunk_documents(
+        documents,
+        chunk_size=200,
+        chunk_overlap=30,
+        batch_size=3,
+    )
+
+    total_chunks = 0
+
+    for batch_number, batch in enumerate(batches, start=1):
+        total_chunks += len(batch)
+
+        logger.info(
+            "Batch %d: %d chunk(s)",
+            batch_number,
+            len(batch),
+        )
+
+        for chunk in batch:
+            logger.info(
+                "Chunk metadata: %s | Content preview: %s",
+                chunk.metadata,
+                chunk.page_content[:80],
+            )
+
+    logger.info(
+        "chunk_documents() completed. Total chunks: %d",
+        total_chunks,
+    )
+
+
+def test_chunk_documents_lazy() -> None:
+    """Verify that chunk_documents() yields batches incrementally."""
+    documents = (
+        Document(
+            page_content=f"Sample document {index}. " * 30,
+            metadata={"page": index, "document_id": "test-doc"},
+        )
+        for index in range(1, 6)
+    )
+
+    logger.info("Testing incremental batch generation")
+
+    batches = chunk_documents(
+        documents,
+        chunk_size=100,
+        chunk_overlap=20,
+        batch_size=2,
+    )
+
+    first_batch = next(batches, None)
+
+    if first_batch is None:
+        logger.warning("No batches were generated.")
+        return
+
+    logger.info(
+        "First batch yielded: %d chunk(s)",
+        len(first_batch),
+    )
+
+    for chunk in first_batch:
+        logger.info(
+            "Chunk index: %s | Page: %s",
+            chunk.metadata.get("chunk_index"),
+            chunk.metadata.get("page"),
+        )
+
+
+if __name__ == "__main__":
+    test_chunk_documents()
+    test_chunk_documents_lazy()

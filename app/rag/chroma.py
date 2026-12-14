@@ -1,4 +1,3 @@
-
 import asyncio
 from functools import lru_cache
 from typing import Any
@@ -6,7 +5,7 @@ from typing import Any
 from langchain_chroma import Chroma
 
 from app.config.settings import settings
-from app.rag.models import DocumentChunk, RetrievedChunk
+from app.rag.models.entities import DocumentChunk, RetrievedChunk
 
 
 class ChromaVectorStore:
@@ -46,10 +45,7 @@ class ChromaVectorStore:
             ids=[chunk.id for chunk in chunks],
             documents=[chunk.content for chunk in chunks],
             embeddings=embeddings,
-            metadatas=[
-                self._clean_metadata(chunk.metadata)
-                for chunk in chunks
-            ],
+            metadatas=[self._clean_metadata(chunk.metadata) for chunk in chunks],
         )
 
     async def search_chunks(
@@ -87,9 +83,7 @@ class ChromaVectorStore:
 
         self._check_document_id(document_id)
 
-        await self._delete_by_filter(
-            {"document_id": document_id}
-        )
+        await self._delete_by_filter({"document_id": document_id})
 
     async def delete_version(
         self,
@@ -124,11 +118,7 @@ class ChromaVectorStore:
             {
                 "$and": [
                     {"document_id": document_id},
-                    {
-                        "document_version": {
-                            "$lt": current_version
-                        }
-                    },
+                    {"document_version": {"$lt": current_version}},
                 ]
             }
         )
@@ -152,9 +142,7 @@ class ChromaVectorStore:
         """Validate chunks and embeddings before saving them."""
 
         if len(chunks) != len(embeddings):
-            raise ValueError(
-                "The number of chunks and embeddings must match"
-            )
+            raise ValueError("The number of chunks and embeddings must match")
 
         chunk_ids: set[str] = set()
 
@@ -168,9 +156,7 @@ class ChromaVectorStore:
             chunk_ids.add(chunk.id)
 
             if not chunk.content or not chunk.content.strip():
-                raise ValueError(
-                    f"Chunk content cannot be empty: {chunk.id}"
-                )
+                raise ValueError(f"Chunk content cannot be empty: {chunk.id}")
 
         for embedding in embeddings:
             if not embedding:
@@ -220,12 +206,7 @@ class ChromaVectorStore:
             key, value = next(iter(filters.items()))
             return {key: value}
 
-        return {
-            "$and": [
-                {key: value}
-                for key, value in filters.items()
-            ]
-        }
+        return {"$and": [{key: value} for key, value in filters.items()]}
 
     @staticmethod
     def _convert_search_results(
@@ -244,17 +225,9 @@ class ChromaVectorStore:
             content = contents[rank - 1]
             metadata = metadatas[rank - 1] or {}
 
-            distance = (
-                distances[rank - 1]
-                if rank - 1 < len(distances)
-                else None
-            )
+            distance = distances[rank - 1] if rank - 1 < len(distances) else None
 
-            score = (
-                1 / (1 + max(distance, 0))
-                if distance is not None
-                else 0.0
-            )
+            score = 1 / (1 + max(distance, 0)) if distance is not None else 0.0
 
             retrieved_chunks.append(
                 RetrievedChunk(
@@ -275,7 +248,7 @@ def get_vector_store() -> ChromaVectorStore:
     """Return the cached ChromaDB vector store instance."""
 
     return ChromaVectorStore(
-        host=settings.CHROMA_HOST,
-        port=settings.CHROMA_PORT,
-        collection_name=settings.CHROMA_COLLECTION_NAME,
+        host=settings.chroma_host,
+        port=settings.chroma_port,
+        collection_name=settings.chroma_collection_name,
     )

@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import logging
@@ -8,8 +7,8 @@ from pathlib import Path
 from langchain_core.documents import Document
 from pypdf import PdfReader
 
-from app.rag.chunker import chunk_documents
 from app.rag.chroma import get_vector_store
+from app.rag.chunker import chunk_documents
 from app.rag.embedder import get_embedder
 from app.rag.loaders.detector import detect_source_type
 from app.rag.loaders.registry import LoaderRegistry
@@ -29,9 +28,7 @@ class IngestionPipeline:
 
     def __init__(self, *, batch_size: int = 32) -> None:
         if batch_size <= 0:
-            raise ValueError(
-                "batch_size must be greater than zero."
-            )
+            raise ValueError("batch_size must be greater than zero.")
 
         self.loader_registry = LoaderRegistry()
         self.embedder = get_embedder()
@@ -66,7 +63,7 @@ class IngestionPipeline:
             source,
             metadata=metadata,
         )
-
+        logger.info("documents=%s, source_type=%s", documents, source_type.value)
         processed_chunks = 0
         indexed_chunks = 0
         processed_pages: set[int] = set()
@@ -92,8 +89,7 @@ class IngestionPipeline:
                 if (
                     isinstance(page, int)
                     and not isinstance(page, bool)
-                    and chunk.metadata.get("is_last_chunk_on_page")
-                    is True
+                    and chunk.metadata.get("is_last_chunk_on_page") is True
                 ):
                     processed_pages.add(page)
 
@@ -169,23 +165,15 @@ class IngestionPipeline:
 
             document_id = chunk_metadata.get("document_id")
             if document_id is None:
-                raise ValueError(
-                    "document_id is missing from chunk metadata."
-                )
+                raise ValueError("document_id is missing from chunk metadata.")
 
-            version = int(
-                chunk_metadata.get("document_version", 1)
-            )
+            version = int(chunk_metadata.get("document_version", 1))
 
             chunk_index = chunk_metadata.get("chunk_index")
             if chunk_index is None:
-                raise ValueError(
-                    "chunk_index is missing from chunk metadata."
-                )
+                raise ValueError("chunk_index is missing from chunk metadata.")
 
-            chunk_id = (
-                f"{document_id}:v{version}:chunk-{chunk_index}"
-            )
+            chunk_id = f"{document_id}:v{version}:chunk-{chunk_index}"
 
             chunk_metadata["document_id"] = str(document_id)
             chunk_metadata["document_version"] = version

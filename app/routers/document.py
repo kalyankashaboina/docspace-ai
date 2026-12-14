@@ -28,7 +28,7 @@ def get_document_service() -> DocumentService:
     ingestion_job_repository = IngestionJobRepository()
 
     return DocumentService(
-        repo=document_repository,
+        document_repo=document_repository,
         ingestion_job_repo=ingestion_job_repository,
     )
 
@@ -76,10 +76,7 @@ async def get_documents(
         current_user=current_user,
     )
 
-    data = [
-        DocumentListResponse.model_validate(document)
-        for document in documents
-    ]
+    data = [DocumentListResponse.model_validate(document) for document in documents]
 
     return ApiResponse(
         message="Documents fetched successfully.",
