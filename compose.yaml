@@ -171,8 +171,10 @@ services:
   # ==========================================
   frontend:
     build:
-      context: ./frontend
+      context: ./ai-document-workspace
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
 
     container_name: ai_chatbot_frontend
     restart: unless-stopped

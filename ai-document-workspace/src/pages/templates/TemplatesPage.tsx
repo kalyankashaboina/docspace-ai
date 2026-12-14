@@ -278,6 +278,18 @@ function TemplatesPage() {
                     <SearchOutlinedIcon fontSize="small" />
                   </InputAdornment>
                 ),
+                endAdornment: search ? (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      aria-label="Clear template search"
+                      onClick={() => setSearch('')}
+                      edge="end"
+                    >
+                      <CloseRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </InputAdornment>
+                ) : undefined,
               },
             }}
           />
@@ -303,6 +315,7 @@ function TemplatesPage() {
                 color={selectedCategory === category ? 'primary' : 'inherit'}
                 onClick={() => setSelectedCategory(category)}
                 className="templates-category-button"
+                aria-pressed={selectedCategory === category}
               >
                 {category}
               </Button>

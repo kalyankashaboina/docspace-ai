@@ -4,7 +4,7 @@ export const baseApi = createApi({
   reducerPath: 'api',
 
   baseQuery: fetchBaseQuery({
-    baseUrl: import.meta.env.VITE_API_BASE_URL ?? '/api/v1',
+    baseUrl: import.meta.env.VITE_API_BASE_URL ?? '/api',
     credentials: 'include',
   }),
 

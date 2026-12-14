@@ -83,7 +83,9 @@ function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(
+    () => window.matchMedia('(max-width: 600px)').matches,
+  );
   const activeConversationId = searchParams.get('conversationId');
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -103,6 +105,14 @@ function Sidebar() {
 
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 600px)');
+    const updateCollapsed = () => setCollapsed(mediaQuery.matches);
+
+    mediaQuery.addEventListener('change', updateCollapsed);
+    return () => mediaQuery.removeEventListener('change', updateCollapsed);
+  }, []);
 
   const queryArg = debouncedSearch ? { search: debouncedSearch } : undefined;
 
@@ -223,35 +233,43 @@ function Sidebar() {
       className={`app-sidebar ${collapsed ? 'app-sidebar--collapsed' : ''}`}
     >
       <Box className="app-sidebar__brand">
-        <Box className="app-sidebar__brand-icon">
-          <AutoAwesomeOutlinedIcon />
-        </Box>
-
-        {!collapsed && (
-          <Box className="app-sidebar__brand-info">
-            <Typography className="app-sidebar__brand-name">
-              DocSpace
-            </Typography>
-            <Typography className="app-sidebar__brand-subtitle">
-              AI Document Workspace
-            </Typography>
-          </Box>
-        )}
-
-        <Tooltip title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-          <IconButton
-            size="small"
-            onClick={() => setCollapsed((current) => !current)}
-            className="app-sidebar__collapse"
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {collapsed ? (
+        {collapsed ? (
+          <Tooltip title="Expand sidebar">
+            <IconButton
+              onClick={() => setCollapsed(false)}
+              className="app-sidebar__collapsed-toggle"
+              aria-label="Expand sidebar"
+            >
               <ChevronRightRoundedIcon />
-            ) : (
-              <ChevronLeftRoundedIcon />
-            )}
-          </IconButton>
-        </Tooltip>
+            </IconButton>
+          </Tooltip>
+        ) : (
+          <>
+            <Box className="app-sidebar__brand-icon">
+              <AutoAwesomeOutlinedIcon />
+            </Box>
+
+            <Box className="app-sidebar__brand-info">
+              <Typography className="app-sidebar__brand-name">
+                DocSpace
+              </Typography>
+              <Typography className="app-sidebar__brand-subtitle">
+                AI Document Workspace
+              </Typography>
+            </Box>
+
+            <Tooltip title="Collapse sidebar">
+              <IconButton
+                size="small"
+                onClick={() => setCollapsed(true)}
+                className="app-sidebar__collapse"
+                aria-label="Collapse sidebar"
+              >
+                <ChevronLeftRoundedIcon />
+              </IconButton>
+            </Tooltip>
+          </>
+        )}
       </Box>
 
       <Box className="app-sidebar__new-chat">
@@ -429,6 +447,7 @@ function Sidebar() {
             <IconButton
               aria-label="Conversation history"
               onClick={() => setCollapsed((current) => !current)}
+              className="app-sidebar__history-toggle"
             >
               <ChatBubbleOutlineRoundedIcon />
             </IconButton>

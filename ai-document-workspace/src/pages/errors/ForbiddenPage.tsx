@@ -25,7 +25,7 @@ function ForbiddenPage() {
           borderRadius: 4,
         }}
       >
-        <Stack spacing={2} alignItems="center">
+        <Stack spacing={2} sx={{ alignItems: 'center' }}>
           <BlockOutlinedIcon color="error" sx={{ fontSize: 52 }} />
           <Typography variant="h2" sx={{ fontWeight: 800, letterSpacing: -2 }}>
             403

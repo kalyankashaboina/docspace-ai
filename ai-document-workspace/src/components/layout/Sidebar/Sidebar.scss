@@ -19,18 +19,81 @@
     width: 76px;
 
     .app-sidebar__brand {
+      min-height: 76px;
+      padding: 12px;
       justify-content: center;
     }
 
-    .app-sidebar__new-chat,
-    .app-sidebar__navigation,
-    .app-sidebar__conversation-header,
+    .app-sidebar__new-chat {
+      padding: 8px 12px 12px;
+
+      .MuiButton-root {
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+        padding: 0;
+      }
+
+      .MuiSvgIcon-root {
+        margin: 0;
+      }
+    }
+
+    .app-sidebar__navigation {
+      padding: 0 8px;
+    }
+
+    .app-sidebar__nav-item {
+      width: 44px;
+      min-width: 44px;
+      justify-content: center;
+      margin-right: auto;
+      margin-left: auto;
+      padding: 0;
+
+      .MuiListItemIcon-root {
+        min-width: 0;
+        justify-content: center;
+      }
+    }
+
+    .app-sidebar__conversation-header {
+      justify-content: center;
+
+      .MuiIconButton-root {
+        width: 40px;
+        height: 40px;
+      }
+    }
+
+    .app-sidebar__conversations {
+      padding: 0 8px;
+
+      .app-sidebar__history-toggle {
+        width: 44px;
+        height: 40px;
+        align-self: center;
+      }
+    }
+
     .app-sidebar__bottom {
-      align-items: center;
+      .app-sidebar__divider {
+        margin-right: 12px;
+        margin-left: 12px;
+      }
+
+      .app-sidebar__nav-item {
+        margin-bottom: 4px;
+      }
     }
 
     .app-sidebar__profile {
       justify-content: center;
+      padding: 8px;
+    }
+
+    .app-sidebar__brand-icon {
+      display: none;
     }
   }
 
@@ -71,6 +134,18 @@
 
   &__collapse {
     flex-shrink: 0;
+  }
+
+  &__collapsed-toggle {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px !important;
+    background: linear-gradient(135deg, #8177ff, #5546e8) !important;
+    color: #fff !important;
+
+    &:hover {
+      background: linear-gradient(135deg, #756af0, #4e43dc) !important;
+    }
   }
 
   &__new-chat {

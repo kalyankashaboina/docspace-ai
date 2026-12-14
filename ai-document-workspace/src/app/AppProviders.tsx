@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { CssBaseline, ThemeProvider, useMediaQuery } from '@mui/material';
 import { Provider } from 'react-redux';
 
@@ -23,6 +23,10 @@ function DynamicThemeProvider({ children }: AppProvidersProps) {
       : themePreference;
 
   const theme = useMemo(() => getAppTheme(mode), [mode]);
+
+  useLayoutEffect(() => {
+    document.body.dataset.theme = mode;
+  }, [mode]);
 
   return (
     <ThemeProvider theme={theme}>

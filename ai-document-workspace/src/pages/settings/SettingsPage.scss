@@ -11,7 +11,7 @@
   min-width: 0;
   height: 100vh;
   overflow-y: auto;
-  padding: 32px 40px 48px;
+  padding: 28px 32px 40px;
 }
 
 .settings-header {
@@ -24,10 +24,10 @@
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 220px minmax(0, 760px);
-  gap: 40px;
+  grid-template-columns: 200px minmax(0, 760px);
+  gap: 32px;
   align-items: start;
-  padding-top: 32px;
+  padding-top: 26px;
 }
 
 .settings-navigation {
@@ -104,13 +104,23 @@
 
 .settings-card {
   width: 100%;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent) !important;
   border-radius: 12px !important;
+  background: var(--mui-palette-background-paper) !important;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+
+  &:hover {
+    border-color: color-mix(in srgb, #635bff 24%, transparent) !important;
+    box-shadow: 0 5px 18px rgba(30, 41, 59, 0.045);
+  }
 
   .MuiCardContent-root {
-    padding: 24px;
+    padding: 20px;
 
     &:last-child {
-      padding-bottom: 24px;
+      padding-bottom: 20px;
     }
   }
 }
@@ -124,8 +134,13 @@
   align-items: center;
   gap: 20px;
   padding: 20px;
-  border: 1px solid var(--settings-border, rgba(128, 128, 128, 0.2));
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   border-radius: 12px;
+  background: color-mix(
+    in srgb,
+    var(--mui-palette-background-paper) 72%,
+    transparent
+  );
 }
 
 .settings-theme-preview__panel {
@@ -134,7 +149,7 @@
   height: 120px;
   flex-shrink: 0;
   overflow: hidden;
-  border: 1px solid var(--settings-border, #e5e7eb);
+  border: 1px solid rgba(148, 163, 184, 0.2);
   border-radius: 8px;
   background: #fff;
 }
@@ -209,7 +224,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px;
-  border: 1px solid var(--settings-border, rgba(128, 128, 128, 0.2));
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   border-radius: 10px;
   background: transparent;
   color: inherit;
@@ -220,7 +235,7 @@
     background-color 0.18s ease;
 
   &:hover {
-    border-color: #8b85ff;
+    border-color: color-mix(in srgb, #635bff 48%, transparent);
     background: var(--settings-hover, rgba(128, 128, 128, 0.05));
   }
 
@@ -230,7 +245,7 @@
   }
 
   &--selected {
-    border: 1.5px solid #635bff;
+    border: 1px solid #635bff;
     background: rgba(99, 91, 255, 0.06);
   }
 }
@@ -330,6 +345,12 @@
 
       &:last-child {
         padding-bottom: 18px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .settings-card {
+        transition: none;
       }
     }
   }

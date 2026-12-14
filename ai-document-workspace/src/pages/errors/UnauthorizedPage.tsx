@@ -25,7 +25,7 @@ function UnauthorizedPage() {
           borderRadius: 4,
         }}
       >
-        <Stack spacing={2} alignItems="center">
+        <Stack spacing={2} sx={{ alignItems: 'center' }}>
           <LockOutlinedIcon color="warning" sx={{ fontSize: 52 }} />
           <Typography variant="h2" sx={{ fontWeight: 800, letterSpacing: -2 }}>
             401

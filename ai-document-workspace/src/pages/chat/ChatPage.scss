@@ -1,0 +1,155 @@
+.chat-page__main {
+  min-height: 0;
+}
+
+.chat-scroll-area {
+  scrollbar-gutter: stable;
+  scroll-behavior: smooth;
+}
+
+.chat-message-list {
+  width: 100%;
+  padding: 8px 0 16px;
+}
+
+.chat-message {
+  position: relative;
+  animation: chat-message-enter 180ms ease-out both;
+
+  &__content {
+    overflow-wrap: anywhere;
+  }
+
+  &__identity {
+    min-height: 20px;
+    margin-bottom: 8px;
+  }
+
+  &__surface {
+    &--user {
+      width: fit-content;
+      margin-left: auto;
+    }
+
+    &--streaming {
+      border: 0;
+      background: transparent;
+    }
+  }
+
+  &__sources {
+    margin-top: 12px;
+  }
+}
+
+.chat-message-actions {
+  width: fit-content;
+  min-height: 30px;
+  margin-top: 3px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease;
+
+  .MuiIconButton-root {
+    width: 28px;
+    height: 28px;
+  }
+
+  &--user {
+    margin-left: auto;
+  }
+}
+
+.chat-message:hover .chat-message-actions,
+.chat-message:focus-within .chat-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-code-block {
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+
+  &__toolbar {
+    min-height: 36px;
+  }
+
+  &__language {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+  }
+
+  .MuiIconButton-root {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+.chat-composer {
+  &__surface {
+    transition:
+      border-color 160ms ease,
+      box-shadow 160ms ease;
+
+    &:focus-within {
+      box-shadow: 0 0 0 3px rgba(99, 91, 255, 0.1);
+    }
+  }
+
+  &__hint {
+    user-select: none;
+  }
+}
+
+@keyframes chat-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (hover: none) {
+  .chat-message-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .chat-scroll-area {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .chat-message-list {
+    padding-top: 4px;
+  }
+
+  .chat-composer {
+    padding-right: 12px;
+    padding-left: 12px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-message {
+    animation: none;
+  }
+
+  .chat-message-actions,
+  .chat-composer__surface {
+    transition: none;
+  }
+}

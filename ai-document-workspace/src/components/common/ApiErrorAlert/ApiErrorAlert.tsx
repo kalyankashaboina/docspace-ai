@@ -34,13 +34,6 @@ function getMessage(error: ApiError): string | undefined {
   return undefined;
 }
 
-export function getApiErrorRoute(error: ApiError): string | null {
-  const status = getStatus(error);
-  if (status === 401) return '/401';
-  if (status === 403) return '/403';
-  return null;
-}
-
 function ApiErrorAlert({
   error,
   onRetry,
@@ -49,7 +42,7 @@ function ApiErrorAlert({
   const status = getStatus(error);
   const message = getMessage(error);
 
-  let severity: 'error' | 'warning' = 'error';
+  const severity: 'error' | 'warning' = 'error';
   let title = 'Request failed';
   let description =
     message || 'We could not complete this request. Please try again.';

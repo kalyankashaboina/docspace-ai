@@ -1,15 +1,23 @@
 .templates-page {
   display: flex;
+  height: 100vh;
+  height: 100dvh;
   width: 100%;
-  min-height: 100vh;
+  min-height: 0;
   overflow: hidden;
 }
 
 .templates-main {
   flex: 1;
   min-width: 0;
-  height: 100vh;
+  min-height: 0;
+  width: 100%;
+  max-width: 1680px;
+  margin-inline: auto;
+  height: 100%;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: 32px 36px 48px;
 }
 
@@ -163,8 +171,11 @@
 }
 
 .template-card {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
   border-radius: 13px !important;
   transition:
     transform 0.18s ease,
@@ -173,8 +184,13 @@
 
   &:hover {
     transform: translateY(-3px);
-    border-color: rgba(99, 91, 255, 0.42);
+    border-color: rgba(99, 91, 255, 0.42) !important;
     box-shadow: 0 10px 28px rgba(20, 24, 40, 0.07);
+  }
+
+  &:focus-within {
+    border-color: rgba(99, 91, 255, 0.55) !important;
+    box-shadow: 0 0 0 3px rgba(99, 91, 255, 0.12);
   }
 }
 
@@ -278,6 +294,9 @@
 }
 
 .template-card__content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   padding: 17px !important;
 }
 
@@ -317,7 +336,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: auto;
+  padding-top: 18px;
 
   .MuiButton-root {
     min-width: 0;
@@ -408,8 +428,8 @@
 
 @media (max-width: 760px) {
   .templates-main {
-    height: auto;
-    min-height: 100vh;
+    height: 100%;
+    min-height: 0;
     padding: 24px 18px 36px;
   }
 
@@ -458,6 +478,16 @@
   .template-card__actions {
     .MuiButton-root {
       font-size: 11px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .template-card {
+    transition: none;
+
+    &:hover {
+      transform: none;
     }
   }
 }

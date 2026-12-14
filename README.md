@@ -8,7 +8,7 @@ A full-stack AI chatbot application with:
 * Background document ingestion worker
 * RAG-based question answering
 * Azure OpenAI
-* Vanilla JavaScript frontend
+* React, TypeScript, and Vite frontend
 * Docker Compose development environment
 * pgAdmin for PostgreSQL administration
 * Qdrant dashboard for vector inspection
@@ -28,7 +28,7 @@ The application is composed of several independent services.
 ```text
                          ┌──────────────────────┐
                          │      Frontend        │
-                         │   Vanilla JS / UI    │
+                         │ React + TypeScript   │
                          │      Port 3000        │
                          └──────────┬───────────┘
                                     │
@@ -95,7 +95,7 @@ AI_training_L1_Batch_01/
 │   ├── workers/   ingestion worker
 │   └── notebooks/  local inspection notebooks
 ├── alembic/       database migrations
-├── frontend/      browser UI
+├── ai-document-workspace/ React + TypeScript browser UI
 ├── uploads/       local uploaded files (git-ignored)
 ├── main.py        API entry point
 ├── worker.py      worker entry point
@@ -360,7 +360,9 @@ database is reachable. Compose's container healthcheck separately probes
 
 # 12. Frontend
 
-The frontend runs as a separate container.
+The frontend runs as a separate Nginx container, built from
+`ai-document-workspace/`. Nginx serves the Vite production build and proxies
+`/api` requests to FastAPI, including streamed chat responses.
 
 It is available at:
 
@@ -377,6 +379,9 @@ docker compose up
 ```
 
 There is no need to manually start the frontend when using Compose.
+
+For local frontend development, run Vite from `ai-document-workspace/` with
+`npm run dev`. Its `/api` proxy targets the backend at `http://localhost:8000`.
 
 Chat messages are rendered as Markdown for both the user and assistant. The
 renderer supports paragraphs, headings, bold and italic text (including
@@ -1733,7 +1738,7 @@ app/workers/
 For frontend development:
 
 ```text
-frontend/
+ai-document-workspace/
 ```
 
 ---

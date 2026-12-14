@@ -26,7 +26,7 @@ function ErrorBoundaryPage({ onRetry }: ErrorBoundaryPageProps) {
           borderRadius: 4,
         }}
       >
-        <Stack spacing={2} alignItems="center">
+        <Stack spacing={2} sx={{ alignItems: 'center' }}>
           <ErrorOutlineRoundedIcon color="error" sx={{ fontSize: 52 }} />
           <Typography variant="h4" sx={{ fontWeight: 750 }}>
             Something went wrong
