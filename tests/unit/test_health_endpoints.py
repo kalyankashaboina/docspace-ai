@@ -81,9 +81,17 @@ def test_worker_health_endpoint_tracks_readiness(
     worker.worker_ready.clear()
     server = worker.start_worker_health_server()
     assert server is not None
+    root_url = f"http://127.0.0.1:{server.server_address[1]}/"
     health_url = f"http://127.0.0.1:{server.server_address[1]}/health"
 
     try:
+        with urllib.request.urlopen(root_url, timeout=3) as response:
+            root_payload = json.loads(response.read())
+
+        assert response.status == 200
+        assert root_payload["message"] == "Worker service is running."
+        assert root_payload["status"] == "starting"
+
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(health_url, timeout=3)
         assert error.value.code == 503

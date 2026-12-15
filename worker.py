@@ -21,19 +21,32 @@ worker_ready = threading.Event()
 
 class WorkerHealthHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        if self.path != "/health":
+        if self.path not in {"/", "/health"}:
             self.send_error(404)
             return
 
         ready = worker_ready.is_set()
-        payload = json.dumps(
-            {
-                "status": "ready" if ready else "starting",
-                "service": "worker",
-                "version": settings.app_version,
-            }
-        ).encode()
-        self.send_response(200 if ready else 503)
+        if self.path == "/":
+            payload = json.dumps(
+                {
+                    "message": "Worker service is running.",
+                    "status": "ready" if ready else "starting",
+                    "service": "worker",
+                    "version": settings.app_version,
+                }
+            ).encode()
+            status_code = 200
+        else:
+            payload = json.dumps(
+                {
+                    "status": "ready" if ready else "starting",
+                    "service": "worker",
+                    "version": settings.app_version,
+                }
+            ).encode()
+            status_code = 200 if ready else 503
+
+        self.send_response(status_code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
