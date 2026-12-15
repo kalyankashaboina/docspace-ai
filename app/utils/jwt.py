@@ -44,6 +44,7 @@ def verify_token(token: str) -> UUID:
             detail="Invalid token",
         ) from exc
 
+    # Normalize the subject claim for user-scoped database operations.
     user_id = payload.get("sub")
 
     if not isinstance(user_id, str):
