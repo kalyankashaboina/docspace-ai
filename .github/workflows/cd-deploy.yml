@@ -1,0 +1,191 @@
+
+name: Backend CD
+
+on:
+  workflow_run:
+    workflows:
+      - Backend CI
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: backend-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  verify-ci:
+    name: Verify Backend CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      vars.RENDER_DEPLOY_ENABLED == 'true'
+
+    steps:
+      - name: Confirm Backend CI success
+        run: |
+          echo "Backend CI passed."
+          echo "Commit: ${{ github.event.workflow_run.head_sha }}"
+
+  deploy:
+    name: Build, Publish and Deploy Backend
+    needs: verify-ci
+    if: needs.verify-ci.result == 'success'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.api
+          push: true
+          build-args: |
+            APP_VERSION=${{ github.event.workflow_run.head_sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/docspace-ai-api:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/docspace-ai-api:${{ github.event.workflow_run.head_sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build and push worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.worker
+          push: true
+          build-args: |
+            APP_VERSION=${{ github.event.workflow_run.head_sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/docspace-ai-worker:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/docspace-ai-worker:${{ github.event.workflow_run.head_sha }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
+
+      - name: Validate Render configuration
+        env:
+          API_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK_URL }}
+          WORKER_HOOK: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK_URL }}
+          API_URL: ${{ vars.RENDER_API_URL }}
+          WORKER_URL: ${{ vars.RENDER_WORKER_URL }}
+        run: |
+          test -n "$API_HOOK" || {
+            echo "::error::Missing API deploy hook."
+            exit 1
+          }
+
+          test -n "$WORKER_HOOK" || {
+            echo "::error::Missing worker deploy hook."
+            exit 1
+          }
+
+          test -n "$API_URL" || {
+            echo "::error::Missing API URL."
+            exit 1
+          }
+
+          test -n "$WORKER_URL" || {
+            echo "::error::Missing worker URL."
+            exit 1
+          }
+
+      - name: Deploy API to Render
+        env:
+          API_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK_URL }}
+          DOCKER_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          IMAGE="docker.io/${DOCKER_USER}/docspace-ai-api:${SHA}"
+
+          curl --fail --silent --show-error \
+            --output /dev/null \
+            --get \
+            --data-urlencode "imgURL=${IMAGE}" \
+            "$API_HOOK"
+
+      - name: Verify API health
+        env:
+          API_URL: ${{ vars.RENDER_API_URL }}
+          EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          URL="${API_URL%/}"
+
+          for attempt in $(seq 1 60); do
+            if response="$(curl --fail --silent --show-error \
+              --max-time 10 "$URL/health" 2>/dev/null)" \
+              && printf '%s' "$response" | jq -e \
+                --arg version "$EXPECTED_VERSION" \
+                '.status == "ok" and .version == $version' >/dev/null; then
+              echo "API is healthy."
+              exit 0
+            fi
+
+            echo "Waiting for API ($attempt/60)..."
+            sleep 10
+          done
+
+          echo "::error::API health check failed."
+          exit 1
+
+      - name: Deploy worker to Render
+        env:
+          WORKER_HOOK: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK_URL }}
+          DOCKER_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          IMAGE="docker.io/${DOCKER_USER}/docspace-ai-worker:${SHA}"
+
+          curl --fail --silent --show-error \
+            --output /dev/null \
+            --get \
+            --data-urlencode "imgURL=${IMAGE}" \
+            "$WORKER_HOOK"
+
+      - name: Verify worker health
+        env:
+          WORKER_URL: ${{ vars.RENDER_WORKER_URL }}
+          EXPECTED_VERSION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          URL="${WORKER_URL%/}"
+
+          for attempt in $(seq 1 60); do
+            if response="$(curl --fail --silent --show-error \
+              --max-time 10 "$URL/health" 2>/dev/null)" \
+              && printf '%s' "$response" | jq -e \
+                --arg version "$EXPECTED_VERSION" \
+                '.status == "ready" and .version == $version' >/dev/null; then
+              echo "Worker is healthy."
+              exit 0
+            fi
+
+            echo "Waiting for worker ($attempt/60)..."
+            sleep 10
+          done
+
+          echo "::error::Worker health check failed."
+          exit 1

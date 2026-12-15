@@ -1,0 +1,63 @@
+
+name: Frontend CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ai-document-workspace/**"
+      - ".github/workflows/ci-frontend.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "ai-document-workspace/**"
+      - ".github/workflows/ci-frontend.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend Quality Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        working-directory: ai-document-workspace
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ai-document-workspace/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run type-check
+
+      - name: Run frontend lint
+        run: npm run lint
+
+      # Enable when frontend test cases are implemented.
+      # - name: Run frontend tests
+      #   run: npm run test -- --run
+
+      - name: Build frontend
+        run: npm run build

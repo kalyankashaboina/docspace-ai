@@ -1,0 +1,97 @@
+
+name: Backend CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "tests/**"
+      - "alembic/**"
+      - "scripts/**"
+      - "main.py"
+      - "worker.py"
+      - "alembic.ini"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Dockerfile.api"
+      - "Dockerfile.worker"
+      - ".dockerignore"
+      - ".github/workflows/ci-backend.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "tests/**"
+      - "alembic/**"
+      - "scripts/**"
+      - "main.py"
+      - "worker.py"
+      - "alembic.ini"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Dockerfile.api"
+      - "Dockerfile.worker"
+      - ".dockerignore"
+      - ".github/workflows/ci-backend.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend Quality Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/test
+      DATABASE_TYPE: postgresql
+      DATABASE_NAME: test
+      SMTP_HOST: localhost
+      SMTP_PORT: "2525"
+      SMTP_USERNAME: ci-user
+      SMTP_PASSWORD: ci-password
+      SMTP_FROM_EMAIL: ci@example.test
+      GOOGLE_CLIENT_ID: ci-client
+      GOOGLE_CLIENT_SECRET: ci-secret
+      GOOGLE_REDIRECT_URI: http://localhost:8000/auth/google/callback
+      JWT_SECRET: ci-only-not-for-production
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.6"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install backend dependencies
+        run: uv sync --frozen --group dev
+
+      # Enable when backend test cases are implemented.
+      # - name: Run backend tests
+      #   run: uv run --frozen python -m pytest -q
+
+      - name: Run backend lint
+        run: uv run --frozen ruff check app main.py worker.py tests
+
+      - name: Check backend formatting
+        run: uv run --frozen ruff format --check app main.py worker.py tests
