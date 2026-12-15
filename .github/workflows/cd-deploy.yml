@@ -27,8 +27,7 @@ jobs:
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      vars.RENDER_DEPLOY_ENABLED == 'true'
+      github.event.workflow_run.head_branch == 'main'
 
     steps:
       - name: Confirm Backend CI success
@@ -36,13 +35,16 @@ jobs:
           echo "Backend CI passed."
           echo "Commit: ${{ github.event.workflow_run.head_sha }}"
 
-  deploy:
-    name: Build, Publish and Deploy Backend
+  publish-images:
+    name: Build and Publish Backend Images
     needs: verify-ci
     if: needs.verify-ci.result == 'success'
 
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
+    outputs:
+      render_configured: ${{ steps.render-config.outputs.configured }}
 
     steps:
       - name: Checkout tested commit
@@ -87,33 +89,32 @@ jobs:
           cache-from: type=gha,scope=worker
           cache-to: type=gha,mode=max,scope=worker
 
-      - name: Validate Render configuration
+      - name: Detect optional Render configuration
+        id: render-config
         env:
           API_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK_URL }}
           WORKER_HOOK: ${{ secrets.RENDER_WORKER_DEPLOY_HOOK_URL }}
           API_URL: ${{ vars.RENDER_API_URL }}
           WORKER_URL: ${{ vars.RENDER_WORKER_URL }}
         run: |
-          test -n "$API_HOOK" || {
-            echo "::error::Missing API deploy hook."
-            exit 1
-          }
+          if [ -n "$API_HOOK" ] && [ -n "$WORKER_HOOK" ] \
+            && [ -n "$API_URL" ] && [ -n "$WORKER_URL" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Render configuration is complete."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Render configuration is incomplete; skipping Render deployment."
+          fi
 
-          test -n "$WORKER_HOOK" || {
-            echo "::error::Missing worker deploy hook."
-            exit 1
-          }
+  deploy-render:
+    name: Deploy Backend to Render
+    needs: publish-images
+    if: needs.publish-images.outputs.render_configured == 'true'
 
-          test -n "$API_URL" || {
-            echo "::error::Missing API URL."
-            exit 1
-          }
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
 
-          test -n "$WORKER_URL" || {
-            echo "::error::Missing worker URL."
-            exit 1
-          }
-
+    steps:
       - name: Deploy API to Render
         env:
           API_HOOK: ${{ secrets.RENDER_API_DEPLOY_HOOK_URL }}
