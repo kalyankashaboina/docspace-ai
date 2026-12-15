@@ -148,12 +148,20 @@ class Document(Base):
         passive_deletes=True,
     )
 
-    @property
-    def ingestion_status(self) -> str:
+    def _latest_ingestion_job(self) -> IngestionJob | None:
         if not self.ingestion_jobs:
-            return "completed"
-        latest_job = max(
+            return None
+        return max(
             self.ingestion_jobs,
             key=lambda job: job.created_at,
         )
-        return latest_job.status
+
+    @property
+    def ingestion_status(self) -> str:
+        latest_job = self._latest_ingestion_job()
+        return latest_job.status if latest_job else "completed"
+
+    @property
+    def ingestion_stage(self) -> str:
+        latest_job = self._latest_ingestion_job()
+        return latest_job.stage if latest_job else "completed"

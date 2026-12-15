@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Sequence
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
@@ -16,6 +17,22 @@ from app.rag.generation.lcel import build_rag_chain
 from app.rag.models.entities import RetrievedChunk
 from app.rag.models.results import RAGAnswer, RAGAnswerStream, Source
 from app.rag.retrieval.retrieval import retrieve_chunks
+
+GREETING_PHRASES = {
+    "hi",
+    "hi there",
+    "hello",
+    "hello there",
+    "hey",
+    "hey there",
+    "hiya",
+    "howdy",
+    "greetings",
+    "good morning",
+    "good afternoon",
+    "good evening",
+}
+GREETING_RESPONSE = "Hi! How can I help you with your documents today?"
 
 
 class RAGService:
@@ -38,6 +55,13 @@ class RAGService:
             user_id=user_id,
             top_k=top_k,
         )
+
+        if is_simple_greeting(question):
+            return RAGAnswer(
+                answer=GREETING_RESPONSE,
+                sources=[],
+                has_context=False,
+            )
 
         chunks = await retrieve_chunks(
             question=question,
@@ -84,6 +108,13 @@ class RAGService:
             user_id=user_id,
             top_k=top_k,
         )
+
+        if is_simple_greeting(question):
+            return RAGAnswerStream(
+                tokens=stream_response(GREETING_RESPONSE),
+                sources=[],
+                has_context=False,
+            )
 
         chunks = await retrieve_chunks(
             question=question,
@@ -158,6 +189,15 @@ def validate_question(
         raise RAGValidationError()
 
     return question
+
+
+def is_simple_greeting(question: str) -> bool:
+    normalized = re.sub(r"[^\w\s]", "", question.casefold()).strip()
+    return normalized in GREETING_PHRASES
+
+
+async def stream_response(response: str) -> AsyncIterator[str]:
+    yield response
 
 
 def build_context(chunks: list[RetrievedChunk]) -> str:

@@ -25,6 +25,7 @@ import {
   Divider,
   IconButton,
   Paper,
+  Skeleton,
   Stack,
   TextField,
   Tooltip,
@@ -40,10 +41,13 @@ import {
   DeleteOutlined,
   Description,
   EditOutlined,
+  CheckCircleOutlineRounded,
   InsertDriveFile,
   PictureAsPdf,
   Send,
   TableChart,
+  HourglassEmpty,
+  RefreshRounded,
 } from '@mui/icons-material';
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
@@ -52,6 +56,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
 import env from '../../config/env';
+import { providerOptions } from '../../config/providerCatalog';
+import {
+  useGetDocumentsQuery,
+  type BackendDocument,
+} from '../../store/api/documentApi';
 
 import {
   useUploadDocumentMutation,
@@ -136,6 +145,121 @@ interface PendingAttachment {
   file: File;
 
   status: 'uploading' | 'uploaded';
+
+  documentId?: string;
+}
+
+type AttachmentIngestionStatus =
+  'uploading' | 'queued' | 'processing' | 'ready' | 'failed';
+
+function getAttachmentIngestionStatus(
+  attachment: PendingAttachment,
+  documentsById: Map<string, BackendDocument>,
+): AttachmentIngestionStatus {
+  if (attachment.status === 'uploading') return 'uploading';
+
+  const document = attachment.documentId
+    ? documentsById.get(attachment.documentId)
+    : undefined;
+  const status = document?.ingestion_status;
+
+  if (status === 'completed') return 'ready';
+  if (status === 'failed' || status === 'skipped') return 'failed';
+  if (status === 'processing') return 'processing';
+  return 'queued';
+}
+
+function getAttachmentStatusLabel(
+  attachment: PendingAttachment,
+  documentsById: Map<string, BackendDocument>,
+): string {
+  if (attachment.status === 'uploading') return 'Uploading file';
+
+  const document = attachment.documentId
+    ? documentsById.get(attachment.documentId)
+    : undefined;
+  if (!document) return 'Upload received · waiting for status';
+
+  if (
+    document.ingestion_status === 'failed' ||
+    document.ingestion_status === 'skipped'
+  ) {
+    return 'Indexing failed';
+  }
+  if (document.ingestion_status === 'completed') {
+    return `Ready · ${formatFileSize(attachment.file.size)}`;
+  }
+  if (document.ingestion_status === 'queued') {
+    return 'Queued · waiting for worker';
+  }
+
+  switch (document.ingestion_stage) {
+    case 'queued':
+      return 'Worker started · preparing document';
+    case 'loading':
+      return 'Reading document';
+    case 'chunking':
+      return 'Preparing searchable sections';
+    case 'embedding':
+      return 'Creating search vectors';
+    case 'indexing':
+      return 'Saving vectors to Qdrant';
+    default:
+      return 'Indexing document';
+  }
+}
+
+function getIngestionProgressMessage(
+  document: BackendDocument | undefined,
+): string {
+  if (!document) {
+    return 'Your upload was accepted. Refresh status to see its indexing progress.';
+  }
+
+  if (document.ingestion_status === 'queued') {
+    return 'Your file is uploaded and waiting for the ingestion worker to pick it up.';
+  }
+  if (
+    document.ingestion_status === 'failed' ||
+    document.ingestion_status === 'skipped'
+  ) {
+    return 'Indexing did not complete. Remove this attachment and upload it again.';
+  }
+
+  switch (document.ingestion_stage) {
+    case 'queued':
+      return 'The worker has picked up your document and is preparing it.';
+    case 'loading':
+      return 'The worker is reading your document.';
+    case 'chunking':
+      return 'The document is being split into searchable sections.';
+    case 'embedding':
+      return 'Search vectors are being created for the document.';
+    case 'indexing':
+      return 'Search vectors are being saved to your document index.';
+    default:
+      return 'The worker is preparing your document for chat.';
+  }
+}
+
+function isStorageHashFilename(filename: string): boolean {
+  const basename = filename.replace(/\\/g, '/').split('/').pop() ?? filename;
+  return /^[a-f\d]{32,64}(?:\.[\w-]{1,10})?$/i.test(basename);
+}
+
+function getCitationDocumentName(
+  sourceName: string | undefined,
+  document: BackendDocument | undefined,
+): string {
+  const candidates = [document?.original_filename, document?.name, sourceName];
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const trimmed = candidate.trim();
+    if (trimmed && !isStorageHashFilename(trimmed)) return trimmed;
+  }
+
+  return 'Uploaded document';
 }
 
 function createId(prefix: string): string {
@@ -228,6 +352,112 @@ interface MarkdownContentProps {
   onCopy: (content: string) => void;
 }
 
+function splitMarkdownTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  const cells: string[] = [];
+  let cell = '';
+
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const character = trimmed[index];
+    if (character === '\\' && trimmed[index + 1] === '|') {
+      cell += '|';
+      index += 1;
+    } else if (character === '|') {
+      cells.push(cell.trim());
+      cell = '';
+    } else {
+      cell += character;
+    }
+  }
+
+  cells.push(cell.trim());
+  if (trimmed.startsWith('|')) cells.shift();
+  if (trimmed.endsWith('|')) cells.pop();
+
+  return cells.length >= 2 ? cells : null;
+}
+
+function isMarkdownTableSeparator(cells: string[]): boolean {
+  return cells.every((cell) => /^:?-{3,}:?$/.test(cell.replace(/\s/g, '')));
+}
+
+function normalizeAssistantMarkdown(content: string): string {
+  const lines = content.replace(/\r\n?/g, '\n').split('\n');
+  const normalized: string[] = [];
+  let inCodeFence = false;
+
+  for (let index = 0; index < lines.length;) {
+    const line = lines[index];
+    if (/^\s*(?:`{3,}|~{3,})/.test(line)) {
+      inCodeFence = !inCodeFence;
+      normalized.push(line);
+      index += 1;
+      continue;
+    }
+
+    if (inCodeFence) {
+      normalized.push(line);
+      index += 1;
+      continue;
+    }
+
+    const firstRow = splitMarkdownTableRow(line);
+    if (!firstRow || isMarkdownTableSeparator(firstRow)) {
+      normalized.push(line.replace(/<br\s*\/?>/gi, '  \n'));
+      index += 1;
+      continue;
+    }
+
+    const rows = [firstRow];
+    let cursor = index + 1;
+    while (cursor < lines.length) {
+      if (!lines[cursor].trim()) {
+        let nextRowIndex = cursor;
+        while (nextRowIndex < lines.length && !lines[nextRowIndex].trim()) {
+          nextRowIndex += 1;
+        }
+        if (
+          nextRowIndex < lines.length &&
+          splitMarkdownTableRow(lines[nextRowIndex])
+        ) {
+          cursor = nextRowIndex;
+        } else {
+          break;
+        }
+      }
+
+      const nextRow = splitMarkdownTableRow(lines[cursor]);
+      if (!nextRow || nextRow.length !== firstRow.length) break;
+      rows.push(nextRow);
+      cursor += 1;
+    }
+
+    if (rows.length < 2) {
+      normalized.push(line.replace(/<br\s*\/?>/gi, '  \n'));
+      index += 1;
+      continue;
+    }
+
+    if (normalized.length && normalized[normalized.length - 1].trim()) {
+      normalized.push('');
+    }
+
+    const tableRows = rows.map(
+      (row) =>
+        `| ${row
+          .map((cell) => cell.replace(/<br\s*\/?>/gi, ' ').trim())
+          .join(' | ')} |`,
+    );
+    if (!isMarkdownTableSeparator(rows[1])) {
+      tableRows.splice(1, 0, `| ${firstRow.map(() => '---').join(' | ')} |`);
+    }
+    normalized.push(...tableRows);
+    index = cursor;
+  }
+
+  return normalized.join('\n');
+}
+
 function getNodeText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') {
     return String(node);
@@ -247,6 +477,11 @@ function getNodeText(node: ReactNode): string {
 }
 
 function MarkdownContent({ content, onCopy }: MarkdownContentProps) {
+  const markdown = useMemo(
+    () => normalizeAssistantMarkdown(content),
+    [content],
+  );
+
   return (
     <Box
       className="chat-markdown"
@@ -466,7 +701,7 @@ function MarkdownContent({ content, onCopy }: MarkdownContentProps) {
           },
         }}
       >
-        {content}
+        {markdown}
       </ReactMarkdown>
     </Box>
   );
@@ -484,9 +719,15 @@ function ChatPage() {
     refetch: refetchProviderConfig,
   } = useGetProviderConfigQuery();
   const hasProviderConfig = Boolean(providerConfigResponse?.data);
+  const providerName =
+    providerOptions.find(
+      ({ id }) => id === providerConfigResponse?.data?.provider,
+    )?.name ?? 'AI provider';
 
   const {
     data: conversationsResponse,
+
+    isLoading: isConversationsLoading,
 
     isError: isConversationsError,
 
@@ -503,6 +744,30 @@ function ChatPage() {
   const [createConversationMutation] = useCreateConversationMutation();
   const [uploadDocument] = useUploadDocumentMutation();
 
+  const {
+    data: documentsResponse,
+    isLoading: isDocumentsLoading,
+    isFetching: isDocumentsFetching,
+    error: documentsError,
+    refetch: refetchDocuments,
+  } = useGetDocumentsQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
+  const documents = useMemo(
+    () => documentsResponse?.data ?? [],
+    [documentsResponse?.data],
+  );
+  const documentsById = useMemo(
+    () =>
+      new Map(
+        documents.map((document): [string, BackendDocument] => [
+          document.id,
+          document,
+        ]),
+      ),
+    [documents],
+  );
+
   const [updateMessageMutation] = useUpdateMessageMutation();
 
   const [deleteMessageMutation] = useDeleteMessageMutation();
@@ -514,6 +779,53 @@ function ChatPage() {
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingAttachment[]
   >([]);
+
+  const attachmentStatuses = useMemo(
+    () =>
+      pendingAttachments.map((attachment) => ({
+        attachment,
+        status: getAttachmentIngestionStatus(attachment, documentsById),
+      })),
+    [pendingAttachments, documentsById],
+  );
+  const hasUnreadyAttachment = attachmentStatuses.some(
+    ({ status }) => status !== 'ready',
+  );
+  const hasFailedAttachment = attachmentStatuses.some(
+    ({ status }) => status === 'failed',
+  );
+  const hasDocumentsIngestionWork = documents.some(
+    (document) =>
+      document.status === 'active' &&
+      (document.ingestion_status === 'queued' ||
+        document.ingestion_status === 'processing'),
+  );
+  const activeIngestionDocument = documents.find(
+    (document) =>
+      document.status === 'active' &&
+      (document.ingestion_status === 'queued' ||
+        document.ingestion_status === 'processing'),
+  );
+  const attachedIngestionDocument = pendingAttachments
+    .map((attachment) =>
+      attachment.documentId
+        ? documentsById.get(attachment.documentId)
+        : undefined,
+    )
+    .find(
+      (document) =>
+        document?.ingestion_status === 'queued' ||
+        document?.ingestion_status === 'processing',
+    );
+  const statusDocument = attachedIngestionDocument ?? activeIngestionDocument;
+  const isAttachmentUploadInProgress = attachmentStatuses.some(
+    ({ status }) => status === 'uploading',
+  );
+  const isDocumentStatusLoading = isDocumentsLoading && !documentsResponse;
+  const isDocumentReadinessBlocked =
+    hasDocumentsIngestionWork ||
+    hasUnreadyAttachment ||
+    isDocumentStatusLoading;
 
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
@@ -528,6 +840,36 @@ function ChatPage() {
   );
 
   const [streamingContent, setStreamingContent] = useState('');
+  const streamingBufferRef = useRef('');
+  const streamingRenderFrameRef = useRef<number | null>(null);
+
+  const queueStreamingToken = (token: string) => {
+    streamingBufferRef.current += token;
+    if (streamingRenderFrameRef.current !== null) return;
+
+    streamingRenderFrameRef.current = requestAnimationFrame(() => {
+      streamingRenderFrameRef.current = null;
+      setStreamingContent(streamingBufferRef.current);
+    });
+  };
+
+  const flushStreamingContent = (content?: string) => {
+    if (content !== undefined) streamingBufferRef.current = content;
+    if (streamingRenderFrameRef.current !== null) {
+      cancelAnimationFrame(streamingRenderFrameRef.current);
+      streamingRenderFrameRef.current = null;
+    }
+    setStreamingContent(streamingBufferRef.current);
+  };
+
+  const resetStreamingContent = () => {
+    streamingBufferRef.current = '';
+    if (streamingRenderFrameRef.current !== null) {
+      cancelAnimationFrame(streamingRenderFrameRef.current);
+      streamingRenderFrameRef.current = null;
+    }
+    setStreamingContent('');
+  };
 
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
 
@@ -616,6 +958,7 @@ function ChatPage() {
   ]);
 
   const isWelcomeScreen = isNewConversation || !activeConversationId;
+  const isWorkspaceLoading = isProviderConfigLoading || isConversationsLoading;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
@@ -623,7 +966,16 @@ function ChatPage() {
 
       block: 'end',
     });
-  }, [messages.length, activeConversationId]);
+  }, [messages.length, activeConversationId, streamingContent]);
+
+  useEffect(
+    () => () => {
+      if (streamingRenderFrameRef.current !== null) {
+        cancelAnimationFrame(streamingRenderFrameRef.current);
+      }
+    },
+    [],
+  );
 
   const handleOpenFilePicker = () => {
     setAttachmentError(null);
@@ -640,6 +992,7 @@ function ChatPage() {
     const validFiles: PendingAttachment[] = [];
 
     const errors: string[] = [];
+    const uploadErrors: string[] = [];
 
     selectedFiles.forEach((file) => {
       if (!isSupportedFile(file)) {
@@ -688,11 +1041,17 @@ function ChatPage() {
       await Promise.all(
         validFiles.map(async (attachment) => {
           try {
-            await uploadDocument({ file: attachment.file }).unwrap();
+            const response = await uploadDocument({
+              file: attachment.file,
+            }).unwrap();
             setPendingAttachments((current) =>
               current.map((item) =>
                 item.id === attachment.id
-                  ? { ...item, status: 'uploaded' }
+                  ? {
+                      ...item,
+                      status: 'uploaded',
+                      documentId: response.data.document.id,
+                    }
                   : item,
               ),
             );
@@ -700,20 +1059,16 @@ function ChatPage() {
             setPendingAttachments((current) =>
               current.filter((item) => item.id !== attachment.id),
             );
-            setAttachmentError((current) =>
-              [
-                current,
-                `${attachment.file.name}: ${getUploadErrorMessage(error)}`,
-              ]
-                .filter(Boolean)
-                .join(' '),
+            uploadErrors.push(
+              `${attachment.file.name}: ${getUploadErrorMessage(error)}`,
             );
           }
         }),
       );
     }
 
-    setAttachmentError(errors.length ? errors.join(' ') : null);
+    const allErrors = [...errors, ...uploadErrors];
+    setAttachmentError(allErrors.length ? allErrors.join(' ') : null);
   };
 
   const handleRemoveAttachment = (attachmentId: string) => {
@@ -727,7 +1082,7 @@ function ChatPage() {
   const handleNewChat = () => {
     setOptimisticMessages([]);
 
-    setStreamingContent('');
+    resetStreamingContent();
 
     setStreamError(null);
 
@@ -820,14 +1175,12 @@ function ChatPage() {
     if (isProviderConfigLoading) return;
     if (!hasProviderConfig) {
       setStreamError(
-        'Configure your Azure OpenAI credentials before starting an AI chat.',
+        'Configure a model provider and credentials before starting an AI chat.',
       );
       return;
     }
 
-    if (
-      pendingAttachments.some((attachment) => attachment.status === 'uploading')
-    ) {
+    if (!editingMessageId && isDocumentReadinessBlocked) {
       return;
     }
 
@@ -837,7 +1190,7 @@ function ChatPage() {
 
     setCopyError(null);
 
-    setStreamingContent('');
+    resetStreamingContent();
 
     setOptimisticMessages([]);
 
@@ -1056,7 +1409,7 @@ function ChatPage() {
 
           receivedText = true;
 
-          setStreamingContent((current) => current + token);
+          queueStreamingToken(token);
 
           return;
         }
@@ -1073,7 +1426,7 @@ function ChatPage() {
 
             // against any discrepancy between concatenated tokens and answer.
 
-            setStreamingContent(finalAnswer);
+            flushStreamingContent(finalAnswer);
           }
 
           if (Array.isArray(payload.sources)) {
@@ -1158,28 +1511,31 @@ function ChatPage() {
 
       // consumed by this ChatPage. The backend does not currently send page numbers.
 
-      const assistantCitations = finalSources
+      const uniqueSources = new Map<string, (typeof finalSources)[number]>();
+      finalSources.forEach((source) => {
+        if (
+          typeof source.document_id === 'string' &&
+          source.document_id.trim() &&
+          !uniqueSources.has(source.document_id)
+        ) {
+          uniqueSources.set(source.document_id, source);
+        }
+      });
 
-        .filter(
-          (source): source is typeof source & { document_id: string } =>
-            typeof source.document_id === 'string' &&
-            source.document_id.length > 0,
-        )
-
-        .map((source, index) => ({
-          id: source.chunk_id ?? `${source.document_id}-${index}`,
-
-          documentId: source.document_id,
-
-          documentName: source.file_name ?? 'Source document',
-
-          // Citation.excerpt is required by the frontend type.
-
-          excerpt:
-            typeof source.score === 'number'
-              ? `Retrieval score: ${source.score.toFixed(4)}`
-              : '',
-        }));
+      const assistantCitations = [...uniqueSources].map(
+        ([documentId, source]) => {
+          const documentName = getCitationDocumentName(
+            source.file_name,
+            documentsById.get(documentId),
+          );
+          return {
+            id: documentId,
+            documentId,
+            documentName,
+            excerpt: '',
+          };
+        },
+      );
 
       const refreshedResponse =
         await fetchConversationMessages(conversationId).unwrap();
@@ -1241,7 +1597,7 @@ function ChatPage() {
 
       setOptimisticMessages(completedOptimisticMessages);
 
-      setStreamingContent('');
+      resetStreamingContent();
 
       setPendingAttachments([]);
 
@@ -1257,7 +1613,7 @@ function ChatPage() {
 
       setOptimisticMessages([]);
 
-      setStreamingContent('');
+      resetStreamingContent();
     } finally {
       setIsSending(false);
     }
@@ -1275,63 +1631,81 @@ function ChatPage() {
     setInput(prompt);
   };
 
-  const renderAttachmentPreview = (attachment: PendingAttachment) => (
-    <Paper
-      key={attachment.id}
+  const renderAttachmentPreview = (attachment: PendingAttachment) => {
+    const ingestionStatus = getAttachmentIngestionStatus(
+      attachment,
+      documentsById,
+    );
+    const isWorking =
+      ingestionStatus === 'uploading' ||
+      ingestionStatus === 'queued' ||
+      ingestionStatus === 'processing';
+    const statusLabel = getAttachmentStatusLabel(attachment, documentsById);
 
-      variant="outlined"
+    return (
+      <Paper
+        key={attachment.id}
 
-      sx={{
-        display: 'flex',
+        variant="outlined"
 
-        alignItems: 'center',
+        sx={{
+          display: 'flex',
 
-        gap: 1,
+          alignItems: 'center',
 
-        p: 1,
+          gap: 1,
 
-        minWidth: 0,
+          p: 1,
 
-        maxWidth: 240,
+          minWidth: 0,
 
-        borderRadius: 2,
-      }}
-    >
-      {getFileIcon(attachment.file.name)}
+          maxWidth: 260,
 
-      <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography
-          variant="body2"
+          borderRadius: 2,
+        }}
+      >
+        {getFileIcon(attachment.file.name)}
 
-          noWrap
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography
+            variant="body2"
 
-          title={attachment.file.name}
+            noWrap
 
-          sx={{ fontWeight: 600 }}
-        >
-          {attachment.file.name}
-        </Typography>
+            title={attachment.file.name}
 
-        <Typography variant="caption" color="text.secondary">
-          {attachment.status === 'uploading'
-            ? 'Uploading...'
-            : `Uploaded · ${formatFileSize(attachment.file.size)}`}
-        </Typography>
-      </Box>
+            sx={{ fontWeight: 600 }}
+          >
+            {attachment.file.name}
+          </Typography>
 
-      <Tooltip title="Remove attachment">
-        <IconButton
-          size="small"
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+            {isWorking && <CircularProgress size={12} />}
+            <Typography
+              variant="caption"
+              color={
+                ingestionStatus === 'failed' ? 'error.main' : 'text.secondary'
+              }
+            >
+              {statusLabel}
+            </Typography>
+          </Stack>
+        </Box>
 
-          aria-label={`Remove ${attachment.file.name}`}
+        <Tooltip title="Remove attachment">
+          <IconButton
+            size="small"
 
-          onClick={() => handleRemoveAttachment(attachment.id)}
-        >
-          <Close fontSize="small" />
-        </IconButton>
-      </Tooltip>
-    </Paper>
-  );
+            aria-label={`Remove ${attachment.file.name}`}
+
+            onClick={() => handleRemoveAttachment(attachment.id)}
+          >
+            <Close fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Paper>
+    );
+  };
 
   const renderSentAttachment = (attachment: MessageAttachment) => (
     <Paper
@@ -1390,10 +1764,6 @@ function ChatPage() {
         direction="row"
         spacing={0.5}
         sx={{
-          mt: 0.5,
-
-          ml: isUser ? 0 : 0.5,
-
           justifyContent: isUser ? 'flex-end' : 'flex-start',
 
           alignItems: 'center',
@@ -1446,6 +1816,27 @@ function ChatPage() {
   const renderMessage = (message: ChatMessage) => {
     const isUser = message.role === 'user';
     const isSystem = message.role === 'system';
+    const citationsByDocument = new Map<
+      string,
+      NonNullable<ChatMessage['citations']>[number]
+    >();
+    message.citations?.forEach((citation) => {
+      if (
+        !citation.documentId ||
+        citationsByDocument.has(citation.documentId)
+      ) {
+        return;
+      }
+
+      citationsByDocument.set(citation.documentId, {
+        ...citation,
+        documentName: getCitationDocumentName(
+          citation.documentName,
+          documentsById.get(citation.documentId),
+        ),
+      });
+    });
+    const citations = [...citationsByDocument.values()];
 
     return (
       <Box
@@ -1463,7 +1854,7 @@ function ChatPage() {
           sx={{
             maxWidth: isUser
               ? { xs: '92%', sm: '78%', md: '72%' }
-              : { xs: '100%', sm: '100%', md: '100%' },
+              : { xs: '100%', sm: '100%', md: '96%' },
             minWidth: 0,
             width: isUser || isSystem ? 'fit-content' : '100%',
           }}
@@ -1488,13 +1879,16 @@ function ChatPage() {
             className={`chat-message__surface${isUser ? ' chat-message__surface--user' : ''}`}
             elevation={0}
             sx={{
-              p: isUser ? { xs: 1.25, sm: 1.5 } : 0,
-              borderRadius: isUser ? '18px 18px 5px 18px' : 0,
-              bgcolor: isUser ? 'action.hover' : 'transparent',
+              p: isUser ? { xs: 1.25, sm: 1.5 } : { xs: 1.5, sm: 2 },
+              borderRadius: isUser
+                ? '20px 20px 6px 20px'
+                : '6px 20px 20px 20px',
+              bgcolor: isUser ? 'action.selected' : 'background.paper',
               color: 'text.primary',
-              border: 0,
+              border: 1,
+              borderColor: isUser ? 'transparent' : 'divider',
               minWidth: 0,
-              boxShadow: 'none',
+              boxShadow: isUser ? 'none' : '0 2px 12px rgba(20, 32, 54, 0.045)',
             }}
           >
             {message.content && (
@@ -1525,31 +1919,46 @@ function ChatPage() {
             </Typography>
           </Paper>
 
-          {renderMessageActions(message)}
-
-          {!!message.citations?.length && (
-            <Stack className="chat-message__sources" spacing={0.75}>
-              <Typography variant="caption" color="text.secondary">
-                Sources
-              </Typography>
-              <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
-                {message.citations.map((citation) => (
-                  <Tooltip
-                    key={citation.id}
-                    title={citation.excerpt || citation.documentName}
-                  >
+          {!!citations.length && (
+            <Stack
+              className="chat-message__sources"
+              direction="row"
+              sx={{ gap: 0.75, flexWrap: 'wrap' }}
+            >
+              {citations.map((citation) => {
+                const label = citation.pageNumber
+                  ? `${citation.documentName} · Page ${citation.pageNumber}`
+                  : citation.documentName;
+                return (
+                  <Tooltip key={citation.documentId} title={`Source: ${label}`}>
                     <Chip
                       size="small"
-                      variant="outlined"
-                      label={
-                        citation.pageNumber
-                          ? `${citation.documentName} · Page ${citation.pageNumber}`
-                          : citation.documentName
-                      }
+                      icon={<InsertDriveFile fontSize="small" />}
+                      aria-label={`Source document: ${label}`}
+                      label={label}
+                      sx={{
+                        maxWidth: { xs: 240, sm: 340 },
+                        height: 28,
+                        borderRadius: 2,
+                        bgcolor: 'action.hover',
+                        borderColor: 'divider',
+                        color: 'text.secondary',
+                        '&:hover': {
+                          bgcolor: 'action.selected',
+                          borderColor: 'primary.light',
+                        },
+                        '& .MuiChip-icon': {
+                          color: 'text.secondary',
+                        },
+                        '& .MuiChip-label': {
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        },
+                      }}
                     />
                   </Tooltip>
-                ))}
-              </Stack>
+                );
+              })}
             </Stack>
           )}
 
@@ -1564,6 +1973,8 @@ function ChatPage() {
               sx={{ mt: 0.5 }}
             />
           )}
+
+          {renderMessageActions(message)}
         </Box>
       </Box>
     );
@@ -1628,23 +2039,54 @@ function ChatPage() {
             </Typography>
 
             <Typography variant="caption" color="text.secondary">
-              AI Document Workspace
+              Answers grounded in your documents
             </Typography>
           </Box>
 
-          <Tooltip title="New chat">
-            <Button
-              size="small"
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            {hasProviderConfig && (
+              <Tooltip
+                title={`Connected to ${providerName}. Open settings to change it.`}
+              >
+                <Chip
+                  size="small"
+                  color="success"
+                  variant="outlined"
+                  icon={<CheckCircleOutlineRounded />}
+                  label="AI ready"
+                  onClick={() => navigate('/settings')}
+                  clickable
+                  sx={{ display: { xs: 'none', sm: 'inline-flex' } }}
+                />
+              </Tooltip>
+            )}
 
-              variant="outlined"
+            {!isWelcomeScreen &&
+              !hasProviderConfig &&
+              !isProviderConfigLoading &&
+              !providerConfigError && (
+                <Tooltip title="Choose and verify a model provider">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => navigate('/setup/provider')}
+                  >
+                    Connect AI
+                  </Button>
+                </Tooltip>
+              )}
 
-              startIcon={<Add />}
-
-              onClick={handleNewChat}
-            >
-              New chat
-            </Button>
-          </Tooltip>
+            <Tooltip title="Start a new conversation">
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<Add />}
+                onClick={handleNewChat}
+              >
+                New chat
+              </Button>
+            </Tooltip>
+          </Stack>
         </Box>
 
         <Box
@@ -1658,11 +2100,11 @@ function ChatPage() {
 
             px: { xs: 2, sm: 3, md: 4 },
 
-            py: 3,
+            py: 2,
           }}
         >
           {isConversationsError && (
-            <Box sx={{ maxWidth: 820, mx: 'auto', mb: 2 }}>
+            <Box sx={{ maxWidth: 960, mx: 'auto', mb: 2 }}>
               <ApiErrorAlert
                 error={conversationsError}
 
@@ -1671,11 +2113,110 @@ function ChatPage() {
             </Box>
           )}
 
-          {isWelcomeScreen ? (
+          {isWorkspaceLoading ? (
+            <Box
+              className="chat-state chat-state--loading"
+              role="status"
+              aria-live="polite"
+            >
+              <Box className="chat-state__loader">
+                <CircularProgress size={30} />
+              </Box>
+              <Typography variant="h6" sx={{ fontWeight: 700 }}>
+                Preparing your workspace
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Loading your conversations and model settings…
+              </Typography>
+            </Box>
+          ) : isWelcomeScreen && providerConfigError ? (
+            <Box sx={{ maxWidth: 680, mx: 'auto', my: 'auto', width: '100%' }}>
+              <ApiErrorAlert
+                error={providerConfigError}
+                onRetry={() => {
+                  void refetchProviderConfig();
+                }}
+              />
+            </Box>
+          ) : isWelcomeScreen && !hasProviderConfig ? (
+            <Box className="chat-welcome chat-welcome--setup">
+              <Paper
+                className="chat-welcome__setup-card"
+                variant="outlined"
+                sx={{
+                  width: '100%',
+                  maxWidth: 680,
+                  mx: 'auto',
+                  p: { xs: 3, sm: 4 },
+                  borderRadius: 4,
+                  textAlign: 'center',
+                  bgcolor: 'background.paper',
+                  boxShadow: '0 12px 40px rgba(20, 32, 54, 0.06)',
+                }}
+              >
+                <Box className="chat-welcome__setup-icon">
+                  <AutoAwesomeRounded color="primary" />
+                </Box>
+                <Chip
+                  label="One-time setup"
+                  color="primary"
+                  variant="outlined"
+                  size="small"
+                  sx={{ mb: 2 }}
+                />
+                <Typography
+                  variant="h4"
+                  sx={{
+                    mb: 1.25,
+                    fontWeight: 750,
+                    letterSpacing: '-0.035em',
+                  }}
+                >
+                  Connect a model to start chatting
+                </Typography>
+                <Typography
+                  variant="body1"
+                  color="text.secondary"
+                  sx={{ maxWidth: 520, mx: 'auto', mb: 3 }}
+                >
+                  Choose a provider and verify your credentials. Then ask
+                  questions about your files or upload documents while
+                  processing continues in the background.
+                </Typography>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  spacing={1.25}
+                  sx={{ justifyContent: 'center' }}
+                >
+                  <Button
+                    variant="contained"
+                    startIcon={<AutoAwesomeRounded />}
+                    onClick={() => navigate('/setup/provider')}
+                  >
+                    Configure model
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    startIcon={<AttachFile />}
+                    onClick={handleOpenFilePicker}
+                  >
+                    Upload a document
+                  </Button>
+                </Stack>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: 'block', mt: 2.5 }}
+                >
+                  Your provider key is encrypted before it is saved.
+                </Typography>
+              </Paper>
+            </Box>
+          ) : isWelcomeScreen ? (
             <Box
               className="chat-welcome"
               sx={{
-                maxWidth: 820,
+                maxWidth: 960,
 
                 minHeight: '100%',
 
@@ -1701,7 +2242,7 @@ function ChatPage() {
                   textAlign: 'center',
                 }}
               >
-                What would you like to work on?
+                What would you like to discover?
               </Typography>
 
               <Typography
@@ -1715,8 +2256,8 @@ function ChatPage() {
                   textAlign: 'center',
                 }}
               >
-                Ask questions, explore ideas, or attach documents to get
-                started.
+                Ask questions grounded in your files, summarize key ideas, or
+                compare information across documents.
               </Typography>
 
               <Box
@@ -1733,43 +2274,36 @@ function ChatPage() {
                 }}
               >
                 {SUGGESTIONS.map((suggestion) => (
-                  <Paper
-                    key={suggestion.title}
-
-                    variant="outlined"
-
-                    onClick={() => handleSuggestionClick(suggestion.prompt)}
-
-                    sx={{
-                      p: 2,
-
-                      borderRadius: 3,
-
-                      cursor: 'pointer',
-
-                      transition: 'border-color 0.2s, background-color 0.2s',
-
-                      '&:hover': {
-                        borderColor: 'primary.main',
-
-                        bgcolor: 'action.hover',
-                      },
-                    }}
-                  >
-                    <Typography
+                  <Tooltip key={suggestion.title} title="Use this prompt">
+                    <Paper
+                      component="button"
+                      type="button"
+                      className="chat-welcome__suggestion"
+                      aria-label={`Use suggestion: ${suggestion.title}`}
+                      variant="outlined"
+                      onClick={() => handleSuggestionClick(suggestion.prompt)}
                       sx={{
-                        mb: 0.5,
-
-                        fontWeight: 600,
+                        width: '100%',
+                        p: 2,
+                        borderRadius: 3,
+                        bgcolor: 'background.paper',
+                        font: 'inherit',
+                        cursor: 'pointer',
+                        '&:hover': {
+                          borderColor: 'primary.main',
+                          bgcolor: 'action.hover',
+                        },
                       }}
                     >
-                      {suggestion.title}
-                    </Typography>
+                      <Typography sx={{ mb: 0.5, fontWeight: 600 }}>
+                        {suggestion.title}
+                      </Typography>
 
-                    <Typography variant="body2" color="text.secondary">
-                      {suggestion.description}
-                    </Typography>
-                  </Paper>
+                      <Typography variant="body2" color="text.secondary">
+                        {suggestion.description}
+                      </Typography>
+                    </Paper>
+                  </Tooltip>
                 ))}
               </Box>
             </Box>
@@ -1778,21 +2312,41 @@ function ChatPage() {
               className="chat-message-list"
               spacing={3}
               sx={{
-                maxWidth: 820,
+                maxWidth: 960,
                 mx: 'auto',
               }}
             >
               {activeConversationId && isMessagesFetching ? (
                 <Box
                   sx={{
-                    display: 'flex',
-
-                    justifyContent: 'center',
-
-                    py: 5,
+                    width: '100%',
+                    maxWidth: 820,
+                    mx: 'auto',
+                    py: 2,
                   }}
+                  role="status"
+                  aria-label="Loading conversation"
                 >
-                  <CircularProgress />
+                  <Stack spacing={2.5}>
+                    <Skeleton
+                      variant="rounded"
+                      width="68%"
+                      height={84}
+                      sx={{ borderRadius: 3 }}
+                    />
+                    <Skeleton
+                      variant="rounded"
+                      width="42%"
+                      height={54}
+                      sx={{ ml: 'auto', borderRadius: 3 }}
+                    />
+                    <Skeleton
+                      variant="rounded"
+                      width="82%"
+                      height={112}
+                      sx={{ borderRadius: 3 }}
+                    />
+                  </Stack>
                 </Box>
               ) : activeConversationId && isMessagesError ? (
                 <ApiErrorAlert
@@ -1826,12 +2380,14 @@ function ChatPage() {
                         className="chat-message__surface chat-message__surface--streaming"
                         variant="outlined"
                         sx={{
-                          maxWidth: { xs: '100%', sm: '100%' },
-                          p: 0,
-                          border: 0,
-                          borderRadius: 0,
-                          bgcolor: 'transparent',
+                          width: '100%',
+                          maxWidth: { xs: '100%', sm: '100%', md: '96%' },
+                          p: { xs: 1.5, sm: 2 },
+                          borderColor: 'divider',
+                          borderRadius: '6px 20px 20px 20px',
+                          bgcolor: 'background.paper',
                           minWidth: 0,
+                          boxShadow: '0 2px 12px rgba(20, 32, 54, 0.045)',
                         }}
                       >
                         <Stack
@@ -1870,10 +2426,13 @@ function ChatPage() {
 
                             sx={{ alignItems: 'center' }}
                           >
-                            <CircularProgress size={16} />
+                            <CircularProgress
+                              size={16}
+                              aria-label="Assistant is thinking"
+                            />
 
                             <Typography variant="body2" color="text.secondary">
-                              Waiting for response…
+                              Thinking through your question…
                             </Typography>
                           </Stack>
                         )}
@@ -1904,7 +2463,7 @@ function ChatPage() {
         >
           <Box
             className="chat-composer__content"
-            sx={{ maxWidth: 820, mx: 'auto' }}
+            sx={{ maxWidth: 960, mx: 'auto' }}
           >
             {streamError && (
               <Alert
@@ -1918,7 +2477,8 @@ function ChatPage() {
               </Alert>
             )}
 
-            {!hasProviderConfig &&
+            {!isWelcomeScreen &&
+              !hasProviderConfig &&
               !isProviderConfigLoading &&
               !providerConfigError && (
                 <Alert
@@ -1934,16 +2494,25 @@ function ChatPage() {
                     </Button>
                   }
                 >
-                  Connect your Azure OpenAI credentials before sending messages.
-                  Your chats will be available after setup.
+                  Configure a model provider and credentials before sending
+                  messages. Your chats will be available after setup.
                 </Alert>
               )}
 
-            {providerConfigError && (
+            {providerConfigError && !isWelcomeScreen && (
               <ApiErrorAlert
                 error={providerConfigError}
                 onRetry={() => {
                   void refetchProviderConfig();
+                }}
+              />
+            )}
+
+            {documentsError && (
+              <ApiErrorAlert
+                error={documentsError}
+                onRetry={() => {
+                  void refetchDocuments();
                 }}
               />
             )}
@@ -1968,6 +2537,58 @@ function ChatPage() {
               >
                 Editing your message. Later messages will be removed when you
                 submit the edit.
+              </Alert>
+            )}
+
+            {!editingMessageId &&
+              isDocumentReadinessBlocked &&
+              !hasFailedAttachment && (
+                <Alert
+                  severity="info"
+                  icon={
+                    isDocumentsFetching ? (
+                      <CircularProgress
+                        color="inherit"
+                        size={16}
+                        aria-label="Checking document readiness"
+                      />
+                    ) : (
+                      <HourglassEmpty />
+                    )
+                  }
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      startIcon={
+                        isDocumentsFetching ? (
+                          <CircularProgress color="inherit" size={14} />
+                        ) : (
+                          <RefreshRounded />
+                        )
+                      }
+                      disabled={isDocumentsFetching}
+                      onClick={() => {
+                        void refetchDocuments();
+                      }}
+                    >
+                      {isDocumentsFetching ? 'Checking…' : 'Check status'}
+                    </Button>
+                  }
+                  sx={{ mb: 1 }}
+                >
+                  {isDocumentStatusLoading
+                    ? 'Loading document status...'
+                    : isAttachmentUploadInProgress
+                      ? 'Uploading your document. Its indexing status will appear here when the upload finishes.'
+                      : getIngestionProgressMessage(statusDocument)}
+                </Alert>
+              )}
+
+            {!editingMessageId && hasFailedAttachment && (
+              <Alert severity="error" sx={{ mb: 1 }}>
+                A selected document could not be indexed. Remove it or upload it
+                again before sending.
               </Alert>
             )}
 
@@ -2016,13 +2637,14 @@ function ChatPage() {
               variant="outlined"
 
               sx={{
-                p: 1.5,
+                p: { xs: 1.25, sm: 1.5 },
 
                 borderRadius: 3,
 
-                boxShadow: 1,
+                boxShadow: '0 4px 18px rgba(20, 32, 54, 0.06)',
 
                 borderColor: 'divider',
+                bgcolor: 'background.paper',
 
                 '&:focus-within': {
                   borderColor: 'primary.main',
@@ -2032,9 +2654,11 @@ function ChatPage() {
               <TextField
                 fullWidth
 
+                className="chat-composer__input"
+
                 multiline
 
-                minRows={2}
+                minRows={1}
 
                 maxRows={7}
 
@@ -2052,9 +2676,22 @@ function ChatPage() {
 
                 onKeyDown={handleInputKeyDown}
 
+                sx={{
+                  '& .MuiInputBase-root': {
+                    fontSize: { xs: '0.95rem', sm: '1rem' },
+                    lineHeight: 1.55,
+                  },
+                  '& textarea': {
+                    padding: '4px 2px',
+                  },
+                }}
+
                 slotProps={{
                   input: {
                     disableUnderline: true,
+                  },
+                  htmlInput: {
+                    'aria-label': 'Message to DocSpace',
                   },
                 }}
               />
@@ -2077,13 +2714,22 @@ function ChatPage() {
 
                   sx={{ alignItems: 'center' }}
                 >
-                  <Tooltip title="Attach files">
+                  <Tooltip title="Attach documents (up to 20 MB each)">
                     <IconButton
                       size="medium"
 
                       onClick={handleOpenFilePicker}
 
                       aria-label="Attach files"
+
+                      sx={{
+                        border: '1px solid',
+                        borderColor: 'divider',
+                        '&:hover': {
+                          bgcolor: 'action.hover',
+                          borderColor: 'primary.main',
+                        },
+                      }}
                     >
                       <AttachFile />
                     </IconButton>
@@ -2098,13 +2744,17 @@ function ChatPage() {
                       display: { xs: 'none', sm: 'block' },
                     }}
                   >
-                    PDF, DOCX, TXT, CSV, XLSX, PPTX · Max 20 MB each
+                    PDF, Word, text, spreadsheets, slides · Up to 20 MB each
                   </Typography>
                 </Stack>
 
                 <Tooltip
                   title={
-                    editingMessageId ? 'Save edited message' : 'Send message'
+                    editingMessageId
+                      ? 'Save edited message'
+                      : !editingMessageId && isDocumentReadinessBlocked
+                        ? 'Wait for document indexing to finish'
+                        : 'Send message'
                   }
                 >
                   <span>
@@ -2118,9 +2768,7 @@ function ChatPage() {
                         !hasProviderConfig ||
                         isProviderConfigLoading ||
                         Boolean(providerConfigError) ||
-                        pendingAttachments.some(
-                          (attachment) => attachment.status === 'uploading',
-                        ) ||
+                        (!editingMessageId && isDocumentReadinessBlocked) ||
                         isSending
                       }
 
@@ -2131,12 +2779,20 @@ function ChatPage() {
                       }
 
                       sx={{
+                        minWidth: 42,
+                        width: 42,
+                        height: 42,
+                        borderRadius: 2.5,
                         bgcolor: 'primary.main',
 
                         color: 'primary.contrastText',
 
+                        transition:
+                          'transform 140ms ease, background-color 140ms ease',
+
                         '&:hover': {
                           bgcolor: 'primary.dark',
+                          transform: 'translateY(-1px)',
                         },
 
                         '&.Mui-disabled': {

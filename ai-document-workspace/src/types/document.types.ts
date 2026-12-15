@@ -17,7 +17,6 @@ export interface WorkspaceDocument {
   fileSize: number;
   status: DocumentStatus;
   uploadedAt: string;
-  progress: number;
   pageCount?: number;
   error?: string;
 }

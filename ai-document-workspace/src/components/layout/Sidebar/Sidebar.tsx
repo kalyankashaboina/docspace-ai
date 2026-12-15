@@ -42,6 +42,7 @@ import {
   useUpdateConversationMutation,
   type BackendConversation,
 } from '../../../store/api/conversationApi';
+import { useGetCurrentUserQuery } from '../../../store/api/authApi';
 import ApiErrorAlert from '../../common/ApiErrorAlert/ApiErrorAlert';
 import './Sidebar.scss';
 
@@ -50,6 +51,18 @@ const navigationItems = [
 ];
 
 type DialogMode = 'rename' | 'delete' | null;
+
+function getUserInitials(name: string | undefined, email: string | undefined) {
+  const nameParts = name?.trim().split(/\s+/).filter(Boolean) ?? [];
+  if (nameParts.length) {
+    return nameParts
+      .slice(0, 2)
+      .map((part) => part[0].toUpperCase())
+      .join('');
+  }
+
+  return email?.trim().charAt(0).toUpperCase() || 'U';
+}
 
 function getErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === 'string') return error;
@@ -93,6 +106,22 @@ function Sidebar() {
   const [dialogMode, setDialogMode] = useState<DialogMode>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [actionError, setActionError] = useState('');
+  const {
+    data: currentUser,
+    isLoading: isUserLoading,
+    isError: isUserError,
+  } = useGetCurrentUserQuery();
+  const accountName =
+    currentUser?.name.trim() ||
+    currentUser?.email.split('@')[0] ||
+    (isUserLoading ? 'Loading account…' : 'Your account');
+  const accountEmail =
+    currentUser?.email ||
+    (isUserLoading
+      ? 'Loading profile…'
+      : isUserError
+        ? 'Profile unavailable'
+        : '');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -470,21 +499,35 @@ function Sidebar() {
         <Divider className="app-sidebar__divider" />
 
         <Box className="app-sidebar__profile">
-          <Avatar className="app-sidebar__avatar">U</Avatar>
+          <Tooltip
+            title={collapsed ? `${accountName} · ${accountEmail}` : ''}
+            placement="right"
+          >
+            <Avatar
+              className="app-sidebar__avatar"
+              src={currentUser?.avatar}
+              alt={accountName}
+            >
+              {getUserInitials(currentUser?.name, currentUser?.email)}
+            </Avatar>
+          </Tooltip>
           {!collapsed && (
-            <>
-              <Box className="app-sidebar__profile-info">
-                <Typography className="app-sidebar__profile-name">
-                  Your account
-                </Typography>
-                <Typography className="app-sidebar__profile-email">
-                  Manage profile
-                </Typography>
-              </Box>
-              <IconButton size="small" aria-label="Account options">
-                <MoreHorizRoundedIcon />
-              </IconButton>
-            </>
+            <Box className="app-sidebar__profile-info">
+              <Typography
+                className="app-sidebar__profile-name"
+                noWrap
+                title={accountName}
+              >
+                {accountName}
+              </Typography>
+              <Typography
+                className="app-sidebar__profile-email"
+                noWrap
+                title={accountEmail}
+              >
+                {accountEmail}
+              </Typography>
+            </Box>
           )}
         </Box>
       </Box>

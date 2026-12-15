@@ -1,7 +1,8 @@
 import { baseApi } from './baseApi';
 
 export interface ProviderConfig {
-  provider: 'azure-openai';
+  provider:
+    'openai' | 'azure-openai' | 'grok' | 'groq' | 'gemini' | 'anthropic';
   deployment_name: string;
   endpoint: string;
   api_version: string;
@@ -15,7 +16,8 @@ export interface ApiResponse<T> {
 }
 
 export interface SaveProviderConfigRequest {
-  provider: 'azure-openai';
+  provider:
+    'openai' | 'azure-openai' | 'grok' | 'groq' | 'gemini' | 'anthropic';
   deployment_name: string;
   endpoint: string;
   api_version: string;

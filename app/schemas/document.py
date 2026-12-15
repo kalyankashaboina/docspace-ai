@@ -43,6 +43,7 @@ class DocumentListResponse(BaseModel):
     source_type: DocumentSourceType
     status: DocumentStatus
     ingestion_status: str | None = None
+    ingestion_stage: str | None = None
     version: int
     original_filename: str | None
     mime_type: str | None

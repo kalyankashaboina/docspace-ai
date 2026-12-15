@@ -2,7 +2,7 @@ import json
 from collections.abc import AsyncGenerator
 from uuid import UUID
 
-from langchain_openai import AzureChatOpenAI
+from langchain_core.language_models import BaseChatModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.chat_app_exceptions import (
@@ -69,7 +69,7 @@ class MessageService:
         conversation_id: UUID,
         message_data: MessageCreate,
         *,
-        llm: AzureChatOpenAI,
+        llm: BaseChatModel,
     ) -> AsyncGenerator[str, None]:
         conversation = await self.conversation_repo.conversation_by_id(
             db=db,
@@ -177,7 +177,7 @@ class MessageService:
         self,
         db: AsyncSession,
         current_user: User,
-    ) -> AzureChatOpenAI:
+    ) -> BaseChatModel:
         model = await self.provider_config_service.get_chat_model(
             db,
             current_user.id,

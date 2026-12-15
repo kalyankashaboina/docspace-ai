@@ -1,5 +1,5 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
@@ -18,22 +18,22 @@ export default defineConfig({
             id.includes('/node_modules/react-dom/') ||
             id.includes('/node_modules/react-router-dom/')
           ) {
-            return 'react-vendor'
+            return 'react-vendor';
           }
           if (
             id.includes('/node_modules/@mui/material/') ||
             id.includes('/node_modules/@mui/icons-material/')
           ) {
-            return 'mui-vendor'
+            return 'mui-vendor';
           }
           if (
             id.includes('/node_modules/@reduxjs/toolkit/') ||
             id.includes('/node_modules/react-redux/')
           ) {
-            return 'redux-vendor'
+            return 'redux-vendor';
           }
         },
       },
     },
   },
-})
+});

@@ -44,6 +44,12 @@ export interface UploadDocumentRequest {
   file: File;
 }
 
+export interface UploadDocumentResponse {
+  document: {
+    id: string;
+  };
+}
+
 // ============================================================
 // CONVERSATION + MESSAGE API
 //
@@ -57,7 +63,10 @@ export interface UploadDocumentRequest {
 
 export const conversationApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
-    uploadDocument: builder.mutation<unknown, UploadDocumentRequest>({
+    uploadDocument: builder.mutation<
+      ApiResponse<UploadDocumentResponse>,
+      UploadDocumentRequest
+    >({
       query: ({ file }) => {
         const body = new FormData();
         body.append('file', file);

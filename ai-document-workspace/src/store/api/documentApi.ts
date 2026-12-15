@@ -5,7 +5,18 @@ export interface BackendDocument {
   name: string;
   source_type: 'file' | 'url' | 'text';
   status: 'active' | 'archived';
-  ingestion_status?: string | null;
+  ingestion_status?:
+    'queued' | 'processing' | 'completed' | 'failed' | 'skipped' | null;
+  ingestion_stage?:
+    | 'queued'
+    | 'loading'
+    | 'chunking'
+    | 'embedding'
+    | 'indexing'
+    | 'completed'
+    | 'failed'
+    | 'skipped'
+    | null;
   version: number;
   original_filename: string | null;
   mime_type: string | null;

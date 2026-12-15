@@ -17,7 +17,24 @@
   animation: chat-message-enter 180ms ease-out both;
 
   &__content {
+    position: relative;
     overflow-wrap: anywhere;
+  }
+
+  &__surface {
+    overflow-wrap: anywhere;
+    transition:
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      background-color 160ms ease;
+
+    &--user {
+      max-width: 100%;
+    }
+
+    &--streaming {
+      animation: chat-thinking-enter 180ms ease-out both;
+    }
   }
 
   &__identity {
@@ -25,27 +42,87 @@
     margin-bottom: 8px;
   }
 
-  &__surface {
-    &--user {
-      width: fit-content;
-      margin-left: auto;
-    }
-
-    &--streaming {
-      border: 0;
-      background: transparent;
-    }
-  }
-
   &__sources {
     margin-top: 12px;
   }
 }
 
+.chat-state {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 16px;
+  text-align: center;
+
+  &__loader {
+    display: grid;
+    width: 64px;
+    height: 64px;
+    margin-bottom: 8px;
+    place-items: center;
+    border: 1px solid rgba(99, 91, 255, 0.14);
+    border-radius: 22px;
+    background: rgba(99, 91, 255, 0.06);
+  }
+}
+
+.chat-welcome {
+  display: flex;
+  max-width: 820px;
+  min-height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  margin: 0 auto;
+  padding: 24px 0;
+
+  &--setup {
+    align-items: center;
+  }
+
+  &__setup-icon {
+    display: grid;
+    width: 60px;
+    height: 60px;
+    margin: 0 auto 18px;
+    place-items: center;
+    border: 1px solid rgba(99, 91, 255, 0.14);
+    border-radius: 20px;
+    background: rgba(99, 91, 255, 0.07);
+
+    .MuiSvgIcon-root {
+      font-size: 30px;
+    }
+  }
+
+  &__suggestion {
+    color: inherit;
+    text-align: left;
+    transition:
+      border-color 160ms ease,
+      background-color 160ms ease,
+      transform 160ms ease;
+
+    &:hover {
+      transform: translateY(-2px);
+    }
+
+    &:focus-visible {
+      outline: 3px solid rgba(99, 91, 255, 0.28);
+      outline-offset: 2px;
+    }
+  }
+}
+
 .chat-message-actions {
+  position: absolute;
+  top: 100%;
+  left: 0;
   width: fit-content;
-  min-height: 30px;
-  margin-top: 3px;
+  height: 24px;
+  min-height: 24px;
   border: 1px solid transparent;
   border-radius: 9px;
   opacity: 0;
@@ -55,12 +132,13 @@
     background-color 140ms ease;
 
   .MuiIconButton-root {
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
   }
 
   &--user {
-    margin-left: auto;
+    right: 0;
+    left: auto;
   }
 }
 
@@ -93,12 +171,28 @@
 
 .chat-composer {
   &__surface {
+    border-radius: 20px;
     transition:
       border-color 160ms ease,
       box-shadow 160ms ease;
 
     &:focus-within {
       box-shadow: 0 0 0 3px rgba(99, 91, 255, 0.1);
+    }
+  }
+
+  &__input {
+    .MuiInputBase-root {
+      align-items: flex-start;
+    }
+
+    textarea {
+      resize: none;
+
+      &::placeholder {
+        color: currentColor;
+        opacity: 0.55;
+      }
     }
   }
 
@@ -111,6 +205,18 @@
   from {
     opacity: 0;
     transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-thinking-enter {
+  from {
+    opacity: 0.5;
+    transform: translateY(3px);
   }
 
   to {
@@ -149,7 +255,10 @@
   }
 
   .chat-message-actions,
-  .chat-composer__surface {
+  .chat-composer__surface,
+  .chat-welcome__suggestion,
+  .chat-message__surface {
     transition: none;
+    animation: none;
   }
 }

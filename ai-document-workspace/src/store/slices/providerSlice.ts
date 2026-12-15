@@ -1,6 +1,7 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
-export type AIProvider = 'openai' | 'azure-openai' | 'gemini' | 'anthropic';
+export type AIProvider =
+  'openai' | 'azure-openai' | 'grok' | 'groq' | 'gemini' | 'anthropic';
 
 interface ProviderState {
   selectedProvider: AIProvider | null;

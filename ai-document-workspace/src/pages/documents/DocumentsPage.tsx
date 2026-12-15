@@ -54,6 +54,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import FolderOpenOutlinedIcon from '@mui/icons-material/FolderOpenOutlined';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 
 import Sidebar from '../../components/layout/Sidebar/Sidebar';
 
@@ -109,7 +110,7 @@ function getRequestErrorMessage(error: unknown): string {
 }
 
 const STATUS_LABELS: Record<DocumentStatus, string> = {
-  uploading: 'Uploading',
+  uploading: 'Queued for indexing',
   processing: 'Processing',
   extracting: 'Extracting',
   chunking: 'Chunking',
@@ -123,6 +124,7 @@ const STATUS_LABELS: Record<DocumentStatus, string> = {
 function mapDocumentStatus(
   status: 'active' | 'archived',
   ingestionStatus?: string | null,
+  ingestionStage?: string | null,
 ): DocumentStatus {
   if (status === 'archived') return 'archived';
   if (ingestionStatus === 'failed' || ingestionStatus === 'skipped') {
@@ -130,6 +132,9 @@ function mapDocumentStatus(
   }
   if (ingestionStatus === 'completed') return 'ready';
   if (ingestionStatus === 'queued') return 'uploading';
+  if (ingestionStage === 'chunking') return 'chunking';
+  if (ingestionStage === 'embedding') return 'embedding';
+  if (ingestionStage === 'indexing') return 'indexing';
   return 'processing';
 }
 
@@ -251,8 +256,12 @@ function DocumentsPage() {
   const {
     data: documentsResponse,
     isLoading: isDocumentsLoading,
+    isFetching: isDocumentsFetching,
     error: documentsError,
-  } = useGetDocumentsQuery();
+    refetch: refetchDocuments,
+  } = useGetDocumentsQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
   const documents = useMemo<WorkspaceDocument[]>(
     () =>
       (documentsResponse?.data ?? []).map((document) => ({
@@ -264,10 +273,9 @@ function DocumentsPage() {
         status: mapDocumentStatus(
           document.status,
           document.ingestion_status,
+          document.ingestion_stage,
         ),
         uploadedAt: document.created_at,
-        progress:
-          document.ingestion_status === 'completed' ? 100 : 0,
       })),
     [documentsResponse],
   );
@@ -415,8 +423,8 @@ function DocumentsPage() {
         }
       }),
     );
-    const failedUploads = uploadResults.filter(
-      (result): result is string => Boolean(result),
+    const failedUploads = uploadResults.filter((result): result is string =>
+      Boolean(result),
     );
     if (failedUploads.length > 0) {
       setUploadError((current) =>
@@ -676,12 +684,18 @@ function DocumentsPage() {
             {uploadError}
           </Alert>
         )}
-        {documentsError && (
-          <ApiErrorAlert error={documentsError} />
-        )}
+        {documentsError && <ApiErrorAlert error={documentsError} />}
 
         <Box className="documents-list-section">
-          <Box className="documents-list-heading">
+          <Box
+            className="documents-list-heading"
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 2,
+            }}
+          >
             <Box>
               <Typography variant="h6" sx={{ fontWeight: 700 }}>
                 All documents
@@ -691,6 +705,23 @@ function DocumentsPage() {
                 {filteredDocuments.length} of {documents.length} documents
               </Typography>
             </Box>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={
+                isDocumentsFetching ? (
+                  <CircularProgress size={16} />
+                ) : (
+                  <RefreshRoundedIcon />
+                )
+              }
+              disabled={isDocumentsFetching}
+              onClick={() => {
+                void refetchDocuments();
+              }}
+            >
+              {isDocumentsFetching ? 'Refreshing…' : 'Refresh status'}
+            </Button>
           </Box>
 
           <Box className="documents-filters">
@@ -824,17 +855,12 @@ function DocumentsPage() {
                             />
 
                             {!['ready', 'failed'].includes(document.status) && (
-                              <Box className="documents-progress">
-                                <LinearProgress
-                                  variant="determinate"
-                                  value={document.progress}
-                                />
-                                <Typography
-                                  variant="caption"
-                                  color="text.secondary"
-                                >
-                                  {document.progress}%
-                                </Typography>
+                              <Box
+                                className="documents-progress"
+                                role="status"
+                                aria-label={`${STATUS_LABELS[document.status]} in progress`}
+                              >
+                                <LinearProgress variant="indeterminate" />
                               </Box>
                             )}
 

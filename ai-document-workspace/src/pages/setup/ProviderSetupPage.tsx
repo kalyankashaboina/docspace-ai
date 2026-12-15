@@ -2,21 +2,15 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import {
-  Alert,
   Box,
   Button,
   Card,
   CardActionArea,
   Chip,
-  IconButton,
-  InputAdornment,
   Stack,
-  TextField,
   Typography,
 } from '@mui/material';
 
-import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
-import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 
@@ -31,69 +25,25 @@ import {
 } from '../../store/slices/providerSlice';
 
 import { providerOptions } from '../../config/providerCatalog';
-import ApiErrorAlert from '../../components/common/ApiErrorAlert/ApiErrorAlert';
-import { useSaveProviderConfigMutation } from '../../store/api/providerApi';
+import ProviderConfigDialog from '../../components/provider/ProviderConfigDialog';
 
 function ProviderSetupPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
 
-  const { selectedProvider, selectedModel } = useAppSelector(
-    (state) => state.provider,
-  );
+  const { selectedProvider } = useAppSelector((state) => state.provider);
+  const [providerToConfigure, setProviderToConfigure] =
+    useState<AIProvider | null>(null);
 
-  const [endpoint, setEndpoint] = useState('');
-  const [apiVersion, setApiVersion] = useState('2024-10-21');
-  const [apiKey, setApiKey] = useState('');
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [error, setError] = useState('');
-  const [saveProviderConfig, { error: requestError, isLoading }] =
-    useSaveProviderConfigMutation();
-
-  // Provider selection.
-  const handleProviderSelect = (provider: AIProvider) => {
+  const handleProviderOpen = (provider: AIProvider) => {
     dispatch(setSelectedProvider(provider));
-
-    setApiKey('');
-    setShowApiKey(false);
-    setError('');
+    setProviderToConfigure(provider);
   };
 
-  const handleConfigure = async () => {
-    setError('');
-    if (selectedProvider !== 'azure-openai') {
-      setError('Azure OpenAI is the only provider available right now.');
-      return;
-    }
-    if (!selectedModel?.trim()) {
-      setError('Please enter your Azure deployment name.');
-      return;
-    }
-    if (!endpoint.trim()) {
-      setError('Please enter your Azure OpenAI endpoint.');
-      return;
-    }
-    if (!apiKey.trim()) {
-      setError('Please enter your API key.');
-      return;
-    }
-
-    const result = await saveProviderConfig({
-      provider: 'azure-openai',
-      deployment_name: selectedModel.trim(),
-      endpoint: endpoint.trim(),
-      api_version: apiVersion.trim(),
-      api_key: apiKey,
-    });
-    if ('error' in result) {
-      return;
-    }
-
-    dispatch(setSelectedProvider('azure-openai'));
-    dispatch(setSelectedModel(selectedModel.trim()));
+  const handleProviderSaved = (provider: AIProvider, modelName: string) => {
+    dispatch(setSelectedProvider(provider));
+    dispatch(setSelectedModel(modelName));
     dispatch(setProviderConfigured(true));
-    setApiKey('');
-    navigate('/chat', { replace: true });
   };
 
   // Skip provider configuration.
@@ -184,7 +134,7 @@ function ProviderSetupPage() {
               letterSpacing: 1.2,
             }}
           >
-            STEP 1 OF 1
+            STEP 1 OF 2
           </Typography>
 
           <Typography
@@ -202,8 +152,8 @@ function ProviderSetupPage() {
           </Typography>
 
           <Typography color="text.secondary">
-            Bring your own API key to power document analysis, conversations,
-            and document retrieval.
+            Choose a provider to enter your model and API key. We’ll test the
+            connection before saving your credentials.
           </Typography>
         </Stack>
 
@@ -247,10 +197,10 @@ function ProviderSetupPage() {
                   >
                     <CardActionArea
                       onClick={() =>
-                        !provider.comingSoon &&
-                        handleProviderSelect(provider.id)
+                        !provider.comingSoon && handleProviderOpen(provider.id)
                       }
                       disabled={provider.comingSoon}
+                      aria-haspopup="dialog"
                       sx={{
                         p: 2,
                         minHeight: 104,
@@ -286,6 +236,15 @@ function ProviderSetupPage() {
                               sx={{ mt: 1 }}
                             />
                           )}
+                          {!provider.comingSoon && (
+                            <Typography
+                              variant="caption"
+                              color="primary.main"
+                              sx={{ mt: 0.75, fontWeight: 600 }}
+                            >
+                              Select to configure
+                            </Typography>
+                          )}
                         </Box>
 
                         {isSelected && (
@@ -301,137 +260,21 @@ function ProviderSetupPage() {
               })}
             </Box>
           </Box>
-
-          {/* Model selection */}
-          <Box>
-            <Typography sx={{ fontWeight: 700, mb: 1.5 }}>
-              2. Enter your Azure resource details
-            </Typography>
-
-            <Stack spacing={2}>
-              <TextField
-                fullWidth
-                label="Azure OpenAI endpoint"
-                placeholder="https://your-resource.openai.azure.com"
-                value={endpoint}
-                onChange={(event) => setEndpoint(event.target.value)}
-                disabled={selectedProvider !== 'azure-openai'}
-                autoComplete="url"
-                helperText="Use the HTTPS endpoint shown in your Azure OpenAI resource."
-              />
-              <TextField
-                fullWidth
-                label="Azure deployment name"
-                placeholder="your-deployment-name"
-                value={selectedModel ?? ''}
-                onChange={(event) =>
-                  dispatch(setSelectedModel(event.target.value))
-                }
-                disabled={selectedProvider !== 'azure-openai'}
-                autoComplete="off"
-                helperText="Enter the exact deployment name configured in Azure."
-              />
-              <TextField
-                fullWidth
-                label="API version"
-                value={apiVersion}
-                onChange={(event) => setApiVersion(event.target.value)}
-                disabled={selectedProvider !== 'azure-openai'}
-                autoComplete="off"
-              />
-            </Stack>
-          </Box>
-
-          {/* API key */}
-          <Box>
-            <Typography
-              sx={{
-                fontWeight: 700,
-                mb: 1.5,
-              }}
-            >
-              3. Enter your API key
-            </Typography>
-
-            <TextField
-              fullWidth
-              label="API key"
-              placeholder="Enter your provider API key"
-              type={showApiKey ? 'text' : 'password'}
-              value={apiKey}
-              onChange={(event) => {
-                setApiKey(event.target.value);
-                setError('');
-              }}
-              disabled={!selectedProvider}
-              autoComplete="off"
-              slotProps={{
-                input: {
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton
-                        aria-label={
-                          showApiKey ? 'Hide API key' : 'Show API key'
-                        }
-                        onClick={() => setShowApiKey((current) => !current)}
-                        edge="end"
-                      >
-                        {showApiKey ? (
-                          <VisibilityOffOutlinedIcon />
-                        ) : (
-                          <VisibilityOutlinedIcon />
-                        )}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                },
-              }}
-              helperText="The key is encrypted on the server and is never returned to the browser."
-            />
-          </Box>
-
-          {/* Validation error */}
-          {error && <Alert severity="error">{error}</Alert>}
-          {requestError && <ApiErrorAlert error={requestError} />}
-
-          {/* Configure button */}
-          <Button
-            variant="contained"
-            size="large"
-            fullWidth
-            onClick={handleConfigure}
-            disabled={
-              selectedProvider !== 'azure-openai' ||
-              !selectedModel?.trim() ||
-              !endpoint.trim() ||
-              !apiVersion.trim() ||
-              !apiKey.trim() ||
-              isLoading
-            }
-            sx={{
-              minHeight: 48,
-              borderRadius: 2,
-              fontWeight: 700,
-              textTransform: 'none',
-            }}
-          >
-            Connect provider and continue
-          </Button>
-
-          {/* Security information */}
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{
-              display: 'block',
-              textAlign: 'center',
-            }}
-          >
-            Your key is sent to DocSpace over HTTPS, encrypted before database
-            storage, and used only for your Azure OpenAI requests.
+          <Typography variant="body2" color="text.secondary">
+            Click any provider to open its setup form. You’ll see the connection
+            result there before choosing to continue.
           </Typography>
         </Stack>
       </Box>
+      {providerToConfigure && (
+        <ProviderConfigDialog
+          key={providerToConfigure}
+          provider={providerToConfigure}
+          onClose={() => setProviderToConfigure(null)}
+          onSaved={handleProviderSaved}
+          onContinue={() => navigate('/chat', { replace: true })}
+        />
+      )}
     </Box>
   );
 }

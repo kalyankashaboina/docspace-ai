@@ -3,43 +3,9 @@ from __future__ import annotations
 from functools import lru_cache
 
 from langchain_openai import AzureChatOpenAI
-from pydantic import SecretStr
 
 from app.config.settings import settings
-from app.rag.exceptions import RAGConfigurationError
-
-
-def create_chat_model(
-    deployment_name: str | None,
-    *,
-    api_key: str | None = None,
-    azure_endpoint: str | None = None,
-    api_version: str | None = None,
-) -> AzureChatOpenAI:
-    """Create an Azure OpenAI chat model."""
-    resolved_endpoint = azure_endpoint or settings.azure_openai_endpoint
-    resolved_api_key = api_key or settings.azure_openai_api_key
-    resolved_api_version = api_version or settings.azure_openai_api_version
-    if (
-        not deployment_name
-        or not deployment_name.strip()
-        or not resolved_endpoint
-        or not resolved_api_key
-        or not resolved_api_version
-    ):
-        raise RAGConfigurationError()
-
-    try:
-        return AzureChatOpenAI(
-            azure_endpoint=resolved_endpoint,
-            api_key=SecretStr(resolved_api_key),
-            azure_deployment=deployment_name,
-            api_version=resolved_api_version,
-            timeout=30.0,
-            max_retries=2,
-        )
-    except Exception as error:
-        raise RAGConfigurationError() from error
+from app.providers.llm import create_chat_model
 
 
 @lru_cache(maxsize=1)

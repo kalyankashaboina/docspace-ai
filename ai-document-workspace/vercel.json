@@ -5,6 +5,10 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://docspace-ai-api.onrender.com/:path*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/"
     }
