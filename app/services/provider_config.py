@@ -77,8 +77,8 @@ class UserProviderConfigService:
 
 
 def get_provider_config_service() -> UserProviderConfigService:
-    repo=UserProviderConfigRepository()
-    service= UserProviderConfigService(repo)
+    repo = UserProviderConfigRepository()
+    service = UserProviderConfigService(repo)
     return service
 
 

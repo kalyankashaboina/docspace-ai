@@ -1,14 +1,15 @@
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.config.settings import settings
+from app.models.provider_config import UserProviderConfig
+from app.models.user import User
 from app.routers.auth import get_me
 from app.routers.user import get_provider_config
 from app.schemas.provider_config import ProviderConfigUpdate
@@ -50,7 +51,7 @@ def test_provider_config_accepts_only_azure_resource_endpoints() -> None:
         deployment_name="chat-deployment",
         endpoint="https://example.openai.azure.com/",
         api_version="2024-10-21",
-        api_key="user-secret-key",
+        api_key=SecretStr("user-secret-key"),
     )
 
     assert config.endpoint == "https://example.openai.azure.com"
@@ -63,13 +64,14 @@ def test_provider_config_accepts_only_azure_resource_endpoints() -> None:
             deployment_name="chat-deployment",
             endpoint="https://127.0.0.1",
             api_version="2024-10-21",
-            api_key="user-secret-key",
+            api_key=SecretStr("user-secret-key"),
         )
 
 
 def test_provider_config_response_never_contains_the_encrypted_key() -> None:
     response = provider_config_response(
-        SimpleNamespace(
+        UserProviderConfig(
+            user_id=uuid4(),
             provider="azure-openai",
             deployment_name="chat-deployment",
             endpoint="https://example.openai.azure.com",
@@ -99,7 +101,11 @@ def test_get_provider_config_returns_null_for_unconfigured_user() -> None:
     response = asyncio.run(
         get_provider_config(
             db=MagicMock(),
-            current_user=SimpleNamespace(id=user_id),
+            current_user=User(
+                id=user_id,
+                name="Test User",
+                email="test@example.com",
+            ),
             service=service,
         )
     )
@@ -110,10 +116,23 @@ def test_get_provider_config_returns_null_for_unconfigured_user() -> None:
 
 @pytest.mark.parametrize(
     ("provider_config", "expected_status"),
-    [(None, False), (SimpleNamespace(), True)],
+    [
+        (None, False),
+        (
+            UserProviderConfig(
+                user_id=uuid4(),
+                provider="azure-openai",
+                deployment_name="chat-deployment",
+                endpoint="https://example.openai.azure.com",
+                api_version="2024-10-21",
+                encrypted_api_key="ciphertext",
+            ),
+            True,
+        ),
+    ],
 )
 def test_get_me_includes_byok_status(provider_config, expected_status: bool) -> None:
-    user = SimpleNamespace(
+    user = User(
         id=uuid4(),
         name="Test User",
         email="test@example.com",
@@ -142,7 +161,12 @@ def test_saving_provider_config_stores_only_ciphertext(monkeypatch) -> None:
     repo = MagicMock()
     repo.get_by_user_id = AsyncMock(return_value=None)
     repo.save = AsyncMock(
-        return_value=SimpleNamespace(
+        return_value=UserProviderConfig(
+            user_id=user_id,
+            provider="azure-openai",
+            deployment_name="chat-deployment",
+            endpoint="https://example.openai.azure.com",
+            api_version="2024-10-21",
             encrypted_api_key="ciphertext",
         )
     )
@@ -152,7 +176,7 @@ def test_saving_provider_config_stores_only_ciphertext(monkeypatch) -> None:
         deployment_name="chat-deployment",
         endpoint="https://example.openai.azure.com",
         api_version="2024-10-21",
-        api_key="user-secret-key",
+        api_key=SecretStr("user-secret-key"),
     )
 
     asyncio.run(service.save(MagicMock(), user_id, payload))

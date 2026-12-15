@@ -38,13 +38,16 @@ async def get_provider_config(
     config = await service.get(db, current_user.id)
     data = provider_config_response(config)
     if data is not None:
-        data = ProviderConfigResponse.model_validate(data)
+        response_data = ProviderConfigResponse.model_validate(data)
+    else:
+        response_data = None
 
     return ApiResponse(
         message="Provider configuration fetched successfully.",
         status=ResponseStatus.SUCCESS,
-        data=data,
+        data=response_data,
     )
+
 
 @router.put("/provider", response_model=ApiResponse[ProviderConfigResponse])
 async def save_provider_config(
@@ -55,12 +58,12 @@ async def save_provider_config(
 ) -> ApiResponse[ProviderConfigResponse]:
     config = await service.save(db, current_user.id, payload)
     data = provider_config_response(config)
-    data = ProviderConfigResponse.model_validate(data)
+    response_data = ProviderConfigResponse.model_validate(data)
 
     return ApiResponse(
         message="Provider configuration saved successfully.",
         status=ResponseStatus.SUCCESS,
-        data=data,
+        data=response_data,
     )
 
 
@@ -76,6 +79,7 @@ async def delete_provider_config(
         status=ResponseStatus.SUCCESS,
         data=deleted,
     )
+
 
 @router.get("/", response_model=ApiResponse[list[UserResponse]])
 async def get_users(

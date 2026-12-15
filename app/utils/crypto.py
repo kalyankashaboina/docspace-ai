@@ -34,9 +34,7 @@ def encrypt_api_key(api_key: str, user_id: UUID) -> str:
 def decrypt_api_key(encrypted_api_key: str, user_id: UUID) -> str:
     try:
         payload = json.loads(
-            _get_fernet()
-            .decrypt(encrypted_api_key.encode("ascii"))
-            .decode("utf-8")
+            _get_fernet().decrypt(encrypted_api_key.encode("ascii")).decode("utf-8")
         )
     except (
         InvalidToken,

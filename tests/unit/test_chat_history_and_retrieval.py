@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.exceptions.chat_app_exceptions import ProviderConfigurationRequired
+from app.models.user import User
 from app.rag.retrieval import retrieval
 from app.schemas.message import MessageCreate
 from app.services import message as message_module
@@ -46,7 +47,11 @@ def test_stream_message_saves_user_and_assistant_messages(
     user_id = UUID("b6c4a69c-bab6-4ba7-b64d-15e92d4e9ae3")
     conversation_id = UUID("fd88ea4b-2d73-4bbd-8c1c-92ed506f29a1")
     database = MagicMock()
-    current_user = SimpleNamespace(id=user_id)
+    current_user = User(
+        id=user_id,
+        name="Test User",
+        email="test@example.com",
+    )
     conversation_repo = MagicMock()
     conversation_repo.conversation_by_id = AsyncMock(return_value=object())
     document_repo = MagicMock()
@@ -78,7 +83,11 @@ def test_stream_message_saves_user_and_assistant_messages(
         message_repo=message_repo,
         conversation_repo=conversation_repo,
     )
-    service.provider_config_service.get_chat_model = AsyncMock(return_value=MagicMock())
+    monkeypatch.setattr(
+        service.provider_config_service,
+        "get_chat_model",
+        AsyncMock(return_value=MagicMock()),
+    )
 
     async def collect_events() -> list[str]:
         return [
@@ -107,13 +116,21 @@ def test_stream_message_saves_user_and_assistant_messages(
     assert any('"type": "done"' in event for event in events)
 
 
-def test_chat_requires_provider_configuration_before_streaming() -> None:
-    current_user = SimpleNamespace(id=uuid4())
+def test_chat_requires_provider_configuration_before_streaming(monkeypatch) -> None:
+    current_user = User(
+        id=uuid4(),
+        name="Test User",
+        email="test@example.com",
+    )
     service = MessageService(
         message_repo=MagicMock(),
         conversation_repo=MagicMock(),
     )
-    service.provider_config_service.get_chat_model = AsyncMock(return_value=None)
+    monkeypatch.setattr(
+        service.provider_config_service,
+        "get_chat_model",
+        AsyncMock(return_value=None),
+    )
 
     async def require_chat_model() -> None:
         await service.require_chat_model(MagicMock(), current_user)

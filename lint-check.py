@@ -1,4 +1,3 @@
-
 """Run Python formatting, linting, syntax, and type checks."""
 
 import subprocess
@@ -23,6 +22,7 @@ ROOT_SOURCE_FILES = (
     PROJECT_ROOT / "main.py",
     PROJECT_ROOT / "worker.py",
 )
+
 
 def discover_python_files() -> list[Path]:
     """Discover existing Python files in maintained source directories."""
@@ -49,10 +49,7 @@ def discover_python_files() -> list[Path]:
 
 PYTHON_FILES = discover_python_files()
 
-RELATIVE_PYTHON_FILES = [
-    str(path.relative_to(PROJECT_ROOT))
-    for path in PYTHON_FILES
-]
+RELATIVE_PYTHON_FILES = [str(path.relative_to(PROJECT_ROOT)) for path in PYTHON_FILES]
 
 TYPE_CHECK_PATHS = [
     str(path.relative_to(PROJECT_ROOT))
@@ -86,8 +83,7 @@ def run(command: list[str]) -> None:
 
     if result.returncode != 0:
         print(
-            f"\nERROR: Command failed with exit code "
-            f"{result.returncode}",
+            f"\nERROR: Command failed with exit code {result.returncode}",
             flush=True,
         )
         sys.exit(result.returncode)
@@ -108,42 +104,50 @@ def main() -> None:
     )
 
     # 1. Formatting check
-    run([
-        sys.executable,
-        "-m",
-        "ruff",
-        "format",
-        "--check",
-        *RELATIVE_PYTHON_FILES,
-    ])
+    run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "format",
+            "--check",
+            *RELATIVE_PYTHON_FILES,
+        ]
+    )
 
     # 2. Linting
-    run([
-        sys.executable,
-        "-m",
-        "ruff",
-        "check",
-        *RELATIVE_PYTHON_FILES,
-    ])
+    run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            *RELATIVE_PYTHON_FILES,
+        ]
+    )
 
     # 3. Python syntax / compilation
-    run([
-        sys.executable,
-        "-m",
-        "compileall",
-        "-q",
-        *RELATIVE_PYTHON_FILES,
-    ])
+    run(
+        [
+            sys.executable,
+            "-m",
+            "compileall",
+            "-q",
+            *RELATIVE_PYTHON_FILES,
+        ]
+    )
 
     # 4. Static type checking
     if TYPE_CHECK_PATHS:
-        run([
-            sys.executable,
-            "-m",
-            "mypy",
-            "--explicit-package-bases",
-            *TYPE_CHECK_PATHS,
-        ])
+        run(
+            [
+                sys.executable,
+                "-m",
+                "mypy",
+                "--explicit-package-bases",
+                *TYPE_CHECK_PATHS,
+            ]
+        )
 
     print("\nAll Python static checks passed!", flush=True)
 
