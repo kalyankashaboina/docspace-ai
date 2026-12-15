@@ -222,6 +222,16 @@ connectivity.
 
 ## Development checks
 
+Install and enable the repository's pre-commit hooks:
+
+```powershell
+uv tool install pre-commit
+pre-commit install
+```
+
+Frontend hooks require dependencies installed with `npm ci` in
+`ai-document-workspace`. To run all hooks manually, use `pre-commit run --all-files`.
+
 ```powershell
 uv run python -m pytest
 uv run ruff check app tests main.py worker.py

@@ -1,0 +1,31 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.3
+    hooks:
+      - id: ruff
+        files: '^(app|tests)/.*\.py$|^(main|worker)\.py$'
+      - id: ruff-format
+        files: '^(app|tests)/.*\.py$|^(main|worker)\.py$'
+
+  - repo: local
+    hooks:
+      - id: frontend-eslint
+        name: Frontend ESLint
+        entry: npm --prefix ai-document-workspace run lint
+        language: system
+        pass_filenames: false
+        files: '^ai-document-workspace/src/.*\.(ts|tsx|js|jsx)$'
+      - id: frontend-prettier
+        name: Frontend Prettier
+        entry: npm --prefix ai-document-workspace exec -- prettier --check
+        language: system
+        files: '^ai-document-workspace/src/.*\.(ts|tsx|js|jsx|scss|css)$'
