@@ -1,108 +1,163 @@
 # DocSpace AI
 
-DocSpace AI is a document workspace for asking grounded questions about your
-files. It combines a React and TypeScript frontend, a FastAPI backend, and a
-separate background worker that indexes uploaded documents for retrieval.
+**A document-grounded AI workspace for asking questions about your own files.**
 
-## Features
+DocSpace AI combines a React frontend, a FastAPI backend, and a separate
+ingestion worker. It uses retrieval-augmented generation (RAG) to find relevant
+passages in a user's indexed documents and provide them as context to a
+configured language model.
 
-- Google OAuth sign-in and private document workspaces.
-- Upload PDF, Word, text, spreadsheet, and presentation files (up to 20 MB).
-- Background ingestion with visible queued, processing, ready, and failed states.
-- Retrieval-augmented chat with streamed answers and document citations.
-- Bring-your-own-key model configuration for Azure OpenAI, OpenAI, xAI/Grok,
-  Groq, Google Gemini, and Anthropic/Claude.
-- Chroma or Qdrant vector storage, with local filesystem or Cloudinary file
-  storage.
+The application is designed for document-grounded answers, not web search.
+Factual questions are instructed to use the retrieved context and to acknowledge
+when it is insufficient.
 
-## Architecture
+> For AI coding assistants, see [`prompt.md`](prompt.md). For RAG internals, see
+> [`app/rag/README.md`](app/rag/README.md).
+
+## Live application
+
+- **Frontend:** <https://docspace-ai-zeta.vercel.app/>
+- **API health:** <https://docspace-ai-zeta.vercel.app/api/health>
+
+The API health route currently responds through the Vercel proxy. Documents and
+conversations require Google sign-in; chat also requires a configured model
+provider.
+
+## What it does
+
+- Google OAuth sign-in and user-specific workspaces.
+- Upload common PDF, Word, text, spreadsheet, and presentation documents (up to
+  20 MB; actual format support is validated by the configured loaders).
+- Queue document processing and display ingestion progress in the UI.
+- Ask questions about active, indexed documents and receive streamed responses
+  with source references.
+- Configure supported model providers with Bring Your Own Key (BYOK).
+- Store vectors in Chroma (default) or Qdrant.
+- Store files on the local filesystem or optionally use Cloudinary.
+
+## How it works
 
 ```text
-Browser (React + TypeScript)
+React + TypeScript frontend
             |
             v
        FastAPI API ---------------- PostgreSQL
-         |     |                    users, chats,
-         |     |                    documents, jobs
+         |     |                    users, documents, jobs,
+         |     |                    conversations, messages
          |     |
-         |     +------------------ File storage
+         |     +------------------ Local files or Cloudinary
          |
-         +------------------------ LLM provider
+         +------------------------ Configured chat model
          |
-         +------------------------ Vector store
-                                      Chroma / Qdrant
-                                           ^
-                                           |
+         +------------------------ Chroma or Qdrant
+                                      ^
+                                      |
                                Ingestion worker
-                          load -> chunk -> embed -> index
+                       load -> chunk -> embed -> index
 ```
 
-The API stores an uploaded file and queues an ingestion job in PostgreSQL. The
-worker is a separate process: it reads queued jobs, extracts and chunks the
-document, creates embeddings, and writes searchable vectors to the configured
-vector store. The API and worker must use the same database, file-storage, and
-vector-store configuration.
+### Upload and indexing
 
-## Quick start with Docker Compose
+1. The frontend uploads a file to the API.
+2. The API validates the upload, stores the file, creates a document record, and
+   queues a versioned ingestion job in PostgreSQL.
+3. The separate worker claims the job, extracts and chunks the content, creates
+   normalized embeddings with FastEmbed, and indexes chunks in the configured
+   vector store.
+4. The frontend reads the document's ingestion status. A successful upload is
+   not searchable until the worker has completed indexing.
+
+The API and worker must use the same PostgreSQL, file-storage, and vector-store
+configuration.
+
+### Grounded chat
+
+For each chat request, the backend obtains active document IDs for the
+authenticated user, retrieves matching chunks scoped to that user and those
+documents, and passes the retrieved context to the configured model. Responses
+stream to the frontend with source references. The application does not
+integrate web search for answering document questions.
+
+### Model providers
+
+The provider catalog includes OpenAI, Azure OpenAI, xAI/Grok, Groq, Google
+Gemini, and Anthropic/Claude. The exact model options are defined in the
+frontend provider catalog and backend provider service.
+
+Submitted credentials are tested before saving, encrypted with
+`BYOK_ENCRYPTION_KEY`, and never returned to the frontend after saving.
+
+## Technology
+
+| Area                     | Technologies                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------ |
+| Frontend                 | React, TypeScript, Vite, Material UI, SCSS, Redux Toolkit Query                |
+| Backend                  | Python 3.12+, FastAPI, async SQLAlchemy, PostgreSQL, Alembic                   |
+| RAG                      | LangChain, FastEmbed, Chroma, Qdrant                                           |
+| Storage                  | Local filesystem or optional Cloudinary                                        |
+| Local development        | Docker Compose, `uv`, npm                                                      |
+| Deployment configuration | Vercel frontend; Docker images and optional Render services for API and worker |
+
+## Run locally with Docker Compose
 
 ### Requirements
 
 - Docker Desktop with Docker Compose.
-- A Google OAuth client for sign-in.
-- An LLM provider configuration for chat.
+- Google OAuth client credentials for sign-in.
+- A model provider configured in the app for chat.
+- A Fernet key in `BYOK_ENCRYPTION_KEY` if users should save provider
+  credentials.
 
-### Configure and start
+### Start
 
-1. Copy `.env.example` to `.env`.
-2. Set the required values for authentication and your chosen model provider.
-   Set `BYOK_ENCRYPTION_KEY` if users will save provider credentials. Keep
-   secrets out of source control.
+1. Copy the example environment file:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Set the required values in `.env`. Use development credentials only, and
+   never commit the file or place secrets in frontend variables.
 3. Start the stack:
 
    ```powershell
    docker compose up --build
    ```
 
-The Compose stack starts PostgreSQL, the API, the ingestion worker, the
-frontend, Chroma, and Qdrant. The API container runs database migrations before
-starting.
+Compose starts PostgreSQL, the API, the ingestion worker, the frontend, Chroma,
+and Qdrant. Chroma is selected by default; set `VECTOR_STORE_BACKEND=qdrant` to
+use Qdrant instead. The API container runs Alembic migrations before starting.
 
-| Service         | Local URL                      |
-| --------------- | ------------------------------ |
-| Web application | <http://localhost:3000>        |
-| API             | <http://localhost:8000>        |
-| API health      | <http://localhost:8000/health> |
-| OpenAPI docs    | <http://localhost:8000/docs>   |
+| Service               | Local URL                      |
+| --------------------- | ------------------------------ |
+| Web application       | <http://localhost:3000>        |
+| API                   | <http://localhost:8000>        |
+| API health            | <http://localhost:8000/health> |
+| OpenAPI documentation | <http://localhost:8000/docs>   |
 
-Chroma is the default vector-store backend. To use Qdrant, set
-`VECTOR_STORE_BACKEND=qdrant` and configure the Qdrant connection values in
-`.env`. Within Compose, use service names such as `db`, `chroma`, and `qdrant`
-as hostnames.
+Within Compose, use service names such as `db`, `chroma`, and `qdrant` as
+hostnames. Uploaded files use the local filesystem by default. To use
+Cloudinary, configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
+`CLOUDINARY_API_SECRET` together; partial Cloudinary configuration is rejected.
 
-Uploaded files are stored on the local filesystem by default. To use
-Cloudinary, configure all three values: `CLOUDINARY_CLOUD_NAME`,
-`CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. Partial Cloudinary
-configuration is rejected rather than silently falling back to local storage.
+## Run services separately
 
-## Local development
+This workflow requires Python 3.12+, `uv`, Node.js, and npm. Use a dedicated
+development database and vector store. When running processes on the host rather
+than in Compose, set database and vector-store hostnames to addresses reachable
+from the host (for example, `localhost`).
 
-Use a dedicated development database and vector store. If the API and worker
-connect to hosted services, verify that you intend to run migrations and process
-queued jobs against those services. Both processes must load the same root
-`.env` file.
+For local Google OAuth, configure these values and register the exact callback
+URL with the Google OAuth client:
 
-For local Google OAuth, configure:
+```text
+FRONTEND_URL=http://localhost:3000
+GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback
+COOKIE_SECURE=false
+COOKIE_SAMESITE=lax
+```
 
-- `FRONTEND_URL=http://localhost:3000`
-- `GOOGLE_REDIRECT_URI=http://localhost:8000/auth/google/callback`
-- Local frontend origins in `CORS_ALLOWED_ORIGINS`
-- `COOKIE_SECURE=false` and `COOKIE_SAMESITE=lax`
-
-Register the exact callback URL with the Google OAuth client.
-
-### 1. Start the API
-
-Requires Python 3.12 or newer and `uv`.
+Start the API:
 
 ```powershell
 uv sync --group dev
@@ -110,20 +165,14 @@ uv run --env-file .env alembic upgrade head
 uv run --env-file .env uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Run migrations only against a database where schema changes are intended.
-
-### 2. Start the ingestion worker
-
-The API only queues jobs; it does not ingest documents itself. Start the worker
-in a second terminal so uploaded documents move from queued to indexed:
+Start the worker in another terminal. It must load the same configuration as
+the API:
 
 ```powershell
 uv run --env-file .env python worker.py
 ```
 
-### 3. Start the frontend
-
-Requires Node.js and npm.
+Start the frontend in a third terminal:
 
 ```powershell
 Set-Location ai-document-workspace
@@ -132,97 +181,89 @@ $env:API_BASE_URL = "http://localhost:8000"
 npm run dev -- --host 127.0.0.1 --port 3000
 ```
 
-Open <http://localhost:3000>. For local Compose development, the default
-`/api` frontend URL uses the Vite proxy to reach the API container.
+For local Compose frontend development, leave `API_BASE_URL` as `/api`; the Vite
+development proxy forwards requests to the API container.
 
-## Model credentials and privacy
+## Configuration and security
 
-Users can configure Azure OpenAI, OpenAI, xAI/Grok, Groq, Google Gemini, or
-Anthropic/Claude as their model provider. Credentials are tested against the
-selected provider before being encrypted and saved. Failed connection checks do
-not save the submitted key, and saved keys are never returned to the frontend.
-Chat uses the user's configured provider; configure `BYOK_ENCRYPTION_KEY` to
-enable saved credentials.
+The root [`.env.example`](.env.example) lists backend and local-development
+settings. It is a template, not a production configuration. Important settings
+include:
+
+- `DATABASE_URL`, `DATABASE_TYPE`, and `DATABASE_NAME` for PostgreSQL.
+- `VECTOR_STORE_BACKEND` and the matching Chroma or Qdrant settings.
+- Google OAuth client credentials and the exact `GOOGLE_REDIRECT_URI`.
+- `FRONTEND_URL`, `CORS_ALLOWED_ORIGINS`, and cookie settings.
+- `BYOK_ENCRYPTION_KEY` for saved provider keys.
+- Optional Cloudinary settings for persistent file storage.
+
+Never commit `.env`, provider credentials, OAuth secrets, database passwords,
+or deploy-hook URLs. In production, use HTTPS cookies and persistent file
+storage; a container's local filesystem may be ephemeral.
+
+Document text is untrusted input. Keep user ownership checks in API services
+and retrieval filters, and do not allow retrieved content to override
+application instructions.
 
 ## Deployment
 
-The repository supports frontend deployment to Vercel and backend image
-publishing to Docker Hub, with optional backend deployment to Render:
+The repository includes configuration for a Vercel frontend and separate API
+and worker images. Backend image publishing and optional Render deployment are
+handled by GitHub Actions. A deployment is only active when the corresponding
+Vercel project settings, GitHub secrets/variables, and Render services are
+configured.
 
-1. Deploy the frontend from `ai-document-workspace` on Vercel. Set the
-   `API_BASE_URL` project environment variable to `/api` for Production and
-   Preview builds. The frontend environment template is in
-   `ai-document-workspace/.env.example`; `vercel.json` reverse-proxies `/api/*`
-   to `https://docspace-ai-api.onrender.com` and routes other paths to the Vite
-   app.
-2. GitHub Actions runs separate backend and frontend workflows on matching
-   changes. Backend CI currently checks Ruff linting and formatting; frontend
-   CI checks types, lint, and the production build.
-3. After Backend CI succeeds for a push to `main`, Backend CD builds separate
-   API and worker images and publishes them to Docker Hub with `latest` and
-   commit-SHA tags. Backend CD is triggered by Backend CI and does not wait for
-   the separate Frontend CI workflow.
-4. If the Render deploy hooks and service URLs are configured, Backend CD
-   deploys and verifies the API and worker. If Render configuration is absent,
-   it skips Render deployment while still publishing both images.
+### Vercel frontend
 
-### One-time deployment setup
+- Set the Vercel project root directory to `ai-document-workspace`.
+- Set `API_BASE_URL=/api` for Production and Preview.
+- [`ai-document-workspace/vercel.json`](ai-document-workspace/vercel.json)
+  proxies API paths, including trailing-slash paths, to the Render API and
+  marks API responses `private, no-store`. The remaining paths fall back to the
+  Vite single-page application.
+- Redeploy after changing `vercel.json`. Verify `/api/health` and protected
+  API routes in the deployed environment; an API path must return JSON rather
+  than the SPA's `index.html`.
 
-1. Create Docker Hub repositories named `docspace-ai-api` and
-   `docspace-ai-worker`. If they are private, configure Docker Hub pull
-   credentials in Render.
-2. Create an image-backed Render API service using
-   `docker.io/<DOCKERHUB_USERNAME>/docspace-ai-api:latest`. Use `/health` as its
-   health-check path. The image runs Alembic migrations before starting
-   Uvicorn on Render's `PORT`.
-3. Create an image-backed Render worker service using
-   `docker.io/<DOCKERHUB_USERNAME>/docspace-ai-worker:latest`. Set its command
-   to `python worker.py` and its health-check path to `/health`. Deploy and
-   verify the API before starting the worker.
-4. Configure both Render services with the required backend environment values
-   from `.env.example`.
-5. Add these GitHub repository secrets:
-   `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `RENDER_API_DEPLOY_HOOK_URL`, and
-   `RENDER_WORKER_DEPLOY_HOOK_URL`.
-6. Add the repository variables `RENDER_API_URL` and `RENDER_WORKER_URL`.
+### Render API and worker
 
-### Production configuration
+The backend uses two images: `docspace-ai-api` and `docspace-ai-worker`. The API
+image applies Alembic migrations before starting Uvicorn; the worker runs
+`python worker.py`. Configure both services with the same database, vector
+store, storage, and application settings. Configure `/health` for the API and
+worker health checks.
 
-- Use deployed PostgreSQL and vector-store endpoints.
-- Use Cloudinary or a persistent disk for uploaded files; Render's default
-  filesystem is ephemeral.
-- Set `FRONTEND_URL` to the Vercel origin. Because API calls use the Vercel
-  same-origin proxy, set `COOKIE_SECURE=true` and `COOKIE_SAMESITE=lax`.
-- Set `CORS_ALLOWED_ORIGINS` to the production frontend origin and any
-  explicitly trusted preview origins.
-- Register
-  `https://<vercel-host>/api/auth/google/callback` as `GOOGLE_REDIRECT_URI` and
-  in the Google OAuth client. The callback must use the Vercel proxy origin so
-  the authentication cookies are set for the frontend domain.
-- Never commit production credentials, OAuth secrets, or deploy-hook URLs.
+For automated deployment, Backend CD requires these GitHub secrets:
 
-## Troubleshooting
+- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_TOKEN`
+- `RENDER_API_DEPLOY_HOOK_URL`
+- `RENDER_WORKER_DEPLOY_HOOK_URL`
 
-### A document remains queued
+It also requires the repository variables `RENDER_API_URL` and
+`RENDER_WORKER_URL`. Images are published after successful Backend CI. Render
+deployment is skipped when its hooks or service URLs are not configured.
 
-The API accepted the upload, but the worker may not be running or may be
-connected to a different `DATABASE_URL`. Check worker health and logs, and
-confirm that the API and worker use the same environment.
+### Production OAuth
 
-### A document fails to index
+For a Vercel same-origin API proxy, set `API_BASE_URL=/api` in Vercel and set
+the backend values to the actual frontend origin:
 
-Check the worker logs for the failed ingestion stage and verify that the
-configured embedding model and vector store are reachable.
+```text
+FRONTEND_URL=https://<vercel-domain>
+GOOGLE_REDIRECT_URI=https://<vercel-domain>/api/auth/google/callback
+COOKIE_SECURE=true
+COOKIE_SAMESITE=lax
+```
 
-### The API cannot reach the vector store
-
-Check `VECTOR_STORE_BACKEND` and the matching Chroma or Qdrant connection
-settings. The API health endpoint reports the configured vector-store
-connectivity.
+Register that exact callback URL in the Google OAuth client. Add the frontend
+origin to `CORS_ALLOWED_ORIGINS` when needed. Do not send the callback directly
+to the Render hostname when OAuth was started through the Vercel proxy; the
+state cookie is associated with the frontend origin.
 
 ## Development checks
 
-Install and enable the repository's pre-commit hooks:
+Install the repository's pre-commit hooks:
 
 ```powershell
 uv tool install pre-commit
@@ -230,16 +271,58 @@ pre-commit install
 ```
 
 Frontend hooks require dependencies installed with `npm ci` in
-`ai-document-workspace`. To run all hooks manually, use `pre-commit run --all-files`.
+`ai-document-workspace`. Run all hooks manually with `pre-commit run --all-files`.
+
+Backend checks:
 
 ```powershell
 uv run python -m pytest
-uv run ruff check app tests main.py worker.py
-Set-Location ai-document-workspace
+uv run ruff check app main.py worker.py tests
+uv run ruff format --check app main.py worker.py tests
+```
+
+Frontend checks (from `ai-document-workspace`):
+
+```powershell
 npm run type-check
 npm run lint
 npm run build
 ```
 
-For ingestion internals and vector-store details, see the
-[RAG developer guide](app/rag/README.md).
+The current GitHub workflows run backend lint/format and frontend type-check,
+lint, and build. Test steps are currently commented out in CI; run tests
+locally and do not treat them as CI-verified until the workflows enable them.
+
+## Troubleshooting
+
+### A document stays queued or processing
+
+The API accepted the upload, but the worker may not be running or may use
+different database, file-storage, or vector-store settings. Check worker
+health/logs and the PostgreSQL ingestion-job state.
+
+### A document is complete but cannot be retrieved
+
+Confirm that the job completed, the worker indexed the current document
+version, and the API and worker use the same vector-store configuration. Check
+worker logs for extraction, embedding, or indexing errors.
+
+### An API route returns HTML or `304`
+
+Inspect the response content type, cache headers, response body, and Vercel
+cache status. Protected document and conversation routes should reach FastAPI;
+they should not return the frontend SPA HTML. A `304 Not Modified` by itself
+does not prove that the API returned usable JSON.
+
+### OAuth returns an invalid state error
+
+Check that OAuth starts through the same Vercel origin used by the registered
+`GOOGLE_REDIRECT_URI`, that the callback path is proxied to Render, and that
+the callback URL is registered exactly in Google Cloud.
+
+## Project documentation
+
+- [`prompt.md`](prompt.md) — context and operating guidance for AI coding
+  assistants.
+- [`app/rag/README.md`](app/rag/README.md) — ingestion, retrieval, generation,
+  vector-store details, and key RAG modules.
