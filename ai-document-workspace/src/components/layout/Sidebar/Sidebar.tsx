@@ -33,6 +33,7 @@ import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { ROUTES } from '../../../constants/routes';
@@ -42,7 +43,12 @@ import {
   useUpdateConversationMutation,
   type BackendConversation,
 } from '../../../store/api/conversationApi';
-import { useGetCurrentUserQuery } from '../../../store/api/authApi';
+import {
+  useGetCurrentUserQuery,
+  useLogoutMutation,
+} from '../../../store/api/authApi';
+import { baseApi } from '../../../store/api/baseApi';
+import { useAppDispatch } from '../../../store/hooks';
 import ApiErrorAlert from '../../common/ApiErrorAlert/ApiErrorAlert';
 import './Sidebar.scss';
 
@@ -89,6 +95,7 @@ function getErrorMessage(error: unknown, fallback: string): string {
 }
 
 function Sidebar() {
+  const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -101,11 +108,15 @@ function Sidebar() {
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const [profileMenuAnchor, setProfileMenuAnchor] =
+    useState<HTMLElement | null>(null);
+  const [logoutError, setLogoutError] = useState('');
   const [selectedConversation, setSelectedConversation] =
     useState<BackendConversation | null>(null);
   const [dialogMode, setDialogMode] = useState<DialogMode>(null);
   const [renameTitle, setRenameTitle] = useState('');
   const [actionError, setActionError] = useState('');
+  const [logout, { isLoading: isLoggingOut }] = useLogoutMutation();
   const {
     data: currentUser,
     isLoading: isUserLoading,
@@ -122,6 +133,25 @@ function Sidebar() {
       : isUserError
         ? 'Profile unavailable'
         : '');
+
+  const handleProfileMenuOpen = (event: MouseEvent<HTMLButtonElement>) => {
+    setLogoutError('');
+    setProfileMenuAnchor(event.currentTarget);
+  };
+
+  const handleLogout = async () => {
+    setLogoutError('');
+
+    try {
+      await logout().unwrap();
+      dispatch(baseApi.util.resetApiState());
+      navigate(ROUTES.LOGIN, { replace: true });
+    } catch (error) {
+      setLogoutError(
+        getErrorMessage(error, 'Could not log out. Please try again.'),
+      );
+    }
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -500,16 +530,26 @@ function Sidebar() {
 
         <Box className="app-sidebar__profile">
           <Tooltip
-            title={collapsed ? `${accountName} · ${accountEmail}` : ''}
+            title={
+              collapsed ? `${accountName} · ${accountEmail}` : 'Account options'
+            }
             placement="right"
           >
-            <Avatar
-              className="app-sidebar__avatar"
-              src={currentUser?.avatar}
-              alt={accountName}
+            <IconButton
+              aria-label="Open account menu"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(profileMenuAnchor)}
+              className="app-sidebar__avatar-button"
+              onClick={handleProfileMenuOpen}
             >
-              {getUserInitials(currentUser?.name, currentUser?.email)}
-            </Avatar>
+              <Avatar
+                className="app-sidebar__avatar"
+                src={currentUser?.avatar}
+                alt={accountName}
+              >
+                {getUserInitials(currentUser?.name, currentUser?.email)}
+              </Avatar>
+            </IconButton>
           </Tooltip>
           {!collapsed && (
             <Box className="app-sidebar__profile-info">
@@ -549,6 +589,40 @@ function Sidebar() {
           </ListItemIcon>
           Delete
         </MenuItem>
+      </Menu>
+
+      <Menu
+        id="account-menu"
+        anchorEl={profileMenuAnchor}
+        open={Boolean(profileMenuAnchor)}
+        onClose={() => setProfileMenuAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+      >
+        <Box sx={{ px: 2, py: 1, maxWidth: 260 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+            {accountName}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap>
+            {accountEmail}
+          </Typography>
+        </Box>
+        <Divider />
+        <MenuItem onClick={handleLogout} disabled={isLoggingOut}>
+          <ListItemIcon>
+            {isLoggingOut ? (
+              <CircularProgress size={18} />
+            ) : (
+              <LogoutRoundedIcon fontSize="small" />
+            )}
+          </ListItemIcon>
+          {isLoggingOut ? 'Signing out…' : 'Log out'}
+        </MenuItem>
+        {logoutError && (
+          <Box sx={{ px: 1.5, py: 1, maxWidth: 300 }}>
+            <Alert severity="error">{logoutError}</Alert>
+          </Box>
+        )}
       </Menu>
 
       <Dialog
